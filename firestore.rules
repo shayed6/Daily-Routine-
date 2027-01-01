@@ -34,6 +34,12 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    // Verified admin check enforced strictly from Firebase ID token (never client-side)
+    function isAdmin() {
+      return isVerifiedUser()
+        && request.auth.token.email == 'shayedafride@gmail.com';
+    }
+
     // Server-side Asia/Dhaka (UTC+6) YYYY-MM-DD date derived strictly from request.time
     function dhakaDateNow() {
       let d = request.time + duration.value(6, 'h');
@@ -211,39 +217,50 @@ service cloud.firestore {
         && incoming().totalXpEarned == 0
         && incoming().updatedAt == request.time;
 
-      // Action-based update: either edit displayName ONLY, or atomic XP award matching xpDays in same batch
-      allow update: if isOwner(userId)
-        && isVerifiedUser()
-        && isValidId(userId)
+      // Action-based update:
+      // - Verified owner: edit displayName ONLY, or atomic XP award matching xpDays in same batch
+      // - Verified admin: moderate displayName or XP with strict schema & server timestamp validation
+      allow update: if isValidId(userId)
         && isValidLeaderboard(incoming(), userId)
         && incoming().ownerId == existing().ownerId
         && incoming().updatedAt == request.time
         && (
-          // Action A: Edit display name only
           (
-            incoming().totalXpEarned == existing().totalXpEarned
-            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])
+            isOwner(userId)
+            && isVerifiedUser()
+            && (
+              // Action A: Edit display name only
+              (
+                incoming().totalXpEarned == existing().totalXpEarned
+                && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])
+              )
+              ||
+              // Action B: Atomic XP award paired with xpDays + xpEvents in the same batch
+              (
+                incoming().displayName == existing().displayName
+                && incoming().diff(existing()).affectedKeys().hasOnly(['totalXpEarned', 'updatedAt'])
+                && existsAfter(/databases/$(database)/documents/users/$(userId)/xpDays/$(dhakaDateNow()))
+                && getAfter(/databases/$(database)/documents/users/$(userId)/xpDays/$(dhakaDateNow())).data.updatedAt == request.time
+                && getAfter(/databases/$(database)/documents/users/$(userId)/xpDays/$(dhakaDateNow())).data.lastXpDelta in [25, 50]
+                && incoming().totalXpEarned == existing().totalXpEarned + getAfter(/databases/$(database)/documents/users/$(userId)/xpDays/$(dhakaDateNow())).data.lastXpDelta
+              )
+            )
           )
           ||
-          // Action B: Atomic XP award paired with xpDays + xpEvents in the same batch
           (
-            incoming().displayName == existing().displayName
-            && incoming().diff(existing()).affectedKeys().hasOnly(['totalXpEarned', 'updatedAt'])
-            && existsAfter(/databases/$(database)/documents/users/$(userId)/xpDays/$(dhakaDateNow()))
-            && getAfter(/databases/$(database)/documents/users/$(userId)/xpDays/$(dhakaDateNow())).data.updatedAt == request.time
-            && getAfter(/databases/$(database)/documents/users/$(userId)/xpDays/$(dhakaDateNow())).data.lastXpDelta in [25, 50]
-            && incoming().totalXpEarned == existing().totalXpEarned + getAfter(/databases/$(database)/documents/users/$(userId)/xpDays/$(dhakaDateNow())).data.lastXpDelta
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'totalXpEarned', 'updatedAt'])
           )
         );
 
-      // Owner can delete their leaderboard doc during account deletion
-      allow delete: if isOwner(userId) && isValidId(userId);
+      // Owner can delete their leaderboard doc during account deletion; admin can moderate/remove
+      allow delete: if (isOwner(userId) || isAdmin()) && isValidId(userId);
     }
 
     // 2. Owner-only daily XP counter keyed by Asia/Dhaka YYYY-MM-DD date
     match /users/{userId}/xpDays/{dateKey} {
-      allow get: if isOwner(userId) && isValidId(userId) && isValidId(dateKey);
-      allow list: if isOwner(userId) && isValidId(userId) && resource.data.ownerId == userId;
+      allow get: if (isOwner(userId) || isAdmin()) && isValidId(userId) && isValidId(dateKey);
+      allow list: if isValidId(userId) && (isAdmin() || (isOwner(userId) && resource.data.ownerId == userId));
 
       allow create: if isOwner(userId)
         && isVerifiedUser()
@@ -293,17 +310,16 @@ service cloud.firestore {
         && getAfter(/databases/$(database)/documents/leaderboard/$(userId)).data.totalXpEarned
           == get(/databases/$(database)/documents/leaderboard/$(userId)).data.totalXpEarned + incoming().lastXpDelta;
 
-      // Deletable ONLY when the leaderboard document is also deleted (prevents XP farming/replay)
-      allow delete: if isOwner(userId)
-        && isValidId(userId)
+      // Deletable ONLY when the leaderboard document is also deleted (prevents XP farming/replay), or by verified admin
+      allow delete: if isValidId(userId)
         && isValidId(dateKey)
-        && !existsAfter(/databases/$(database)/documents/leaderboard/$(userId));
+        && (isAdmin() || (isOwner(userId) && !existsAfter(/databases/$(database)/documents/leaderboard/$(userId))));
     }
 
     // 3. Immutable unique XP action records (one per action per Asia/Dhaka day; no edits ever)
     match /users/{userId}/xpEvents/{eventId} {
-      allow get: if isOwner(userId) && isValidId(userId) && isValidId(eventId);
-      allow list: if isOwner(userId) && isValidId(userId) && resource.data.ownerId == userId;
+      allow get: if (isOwner(userId) || isAdmin()) && isValidId(userId) && isValidId(eventId);
+      allow list: if isValidId(userId) && (isAdmin() || (isOwner(userId) && resource.data.ownerId == userId));
 
       allow create: if isOwner(userId)
         && isVerifiedUser()
@@ -317,11 +333,10 @@ service cloud.firestore {
       // Strictly immutable — never editable
       allow update: if false;
 
-      // Deletable ONLY when the leaderboard document is also deleted (prevents duplicate-action replay)
-      allow delete: if isOwner(userId)
-        && isValidId(userId)
+      // Deletable ONLY when the leaderboard document is also deleted (prevents duplicate-action replay), or by verified admin
+      allow delete: if isValidId(userId)
         && isValidId(eventId)
-        && !existsAfter(/databases/$(database)/documents/leaderboard/$(userId));
+        && (isAdmin() || (isOwner(userId) && !existsAfter(/databases/$(database)/documents/leaderboard/$(userId))));
     }
   }
 }

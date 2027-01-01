@@ -51,6 +51,7 @@ export const UI_COPY = {
     exercise: { bn: 'ব্যায়াম', en: 'Exercise' },
     growth: { bn: 'গ্রোথ সেন্টার', en: 'Growth Center' },
     leaderboard: { bn: 'লিডারবোর্ড', en: 'Leaderboard' },
+    admin: { bn: 'এডমিন প্যানেল', en: 'Admin Panel' },
     notifications: { bn: 'বিজ্ঞপ্তি', en: 'Notifications' },
     settings: { bn: 'সেটিংস', en: 'Settings' },
     privacy: { bn: 'প্রাইভেসি পলিসি', en: 'Privacy Policy' },

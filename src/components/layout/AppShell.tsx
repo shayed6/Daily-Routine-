@@ -7,6 +7,7 @@ import {
   Home,
   Languages,
   Settings,
+  ShieldCheck,
   Sprout,
   TrendingUp,
   Trophy,
@@ -23,6 +24,7 @@ interface AppShellProps {
   unreadCount: number;
   userName: string;
   userLevel: number;
+  isAdmin?: boolean;
   pageTitle?: string;
   onSelectTab: (tab: MainTab) => void;
   onSelectSubView: (view: SubView) => void;
@@ -39,7 +41,7 @@ const NAV_TABS: { id: MainTab; icon: React.ComponentType<{ className?: string; s
   { id: 'profile', icon: User },
 ];
 
-const MODULE_LINKS: { id: Exclude<SubView, null | 'privacy'>; icon: React.ComponentType<{ className?: string; strokeWidth?: number }> }[] = [
+const MODULE_LINKS: { id: Exclude<SubView, null | 'privacy' | 'admin'>; icon: React.ComponentType<{ className?: string; strokeWidth?: number }> }[] = [
   { id: 'leaderboard', icon: Trophy },
   { id: 'expenses', icon: Wallet },
   { id: 'exercise', icon: Activity },
@@ -53,6 +55,7 @@ export function AppShell({
   unreadCount,
   userName,
   userLevel,
+  isAdmin,
   pageTitle,
   onSelectTab,
   onSelectSubView,
@@ -161,6 +164,20 @@ export function AppShell({
               <Settings className="w-[18px] h-[18px] shrink-0" strokeWidth={1.75} />
               <span>{tx(UI_COPY.modules.settings, lang)}</span>
             </button>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => onSelectSubView('admin')}
+                className={`w-full min-h-[44px] px-3.5 rounded-xl flex items-center gap-3 text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  subView === 'admin'
+                    ? 'bg-[#123B70] text-white shadow-sm'
+                    : 'text-[#0F764B] bg-[#ECFDF5] hover:bg-[#D1F2E3]'
+                }`}
+              >
+                <ShieldCheck className="w-[18px] h-[18px] shrink-0" strokeWidth={2} />
+                <span>{tx(UI_COPY.modules.admin, lang)}</span>
+              </button>
+            )}
           </div>
         </nav>
 

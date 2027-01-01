@@ -8,6 +8,7 @@ export type SubView =
   | 'exercise'
   | 'growth'
   | 'leaderboard'
+  | 'admin'
   | 'notifications'
   | 'settings'
   | 'privacy';

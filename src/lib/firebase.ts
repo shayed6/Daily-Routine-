@@ -513,3 +513,176 @@ export async function deleteAccountAndCloudData(user: User): Promise<void> {
   // 3. Delete Firebase Auth account
   await deleteUser(user);
 }
+
+// ===== ADMIN PANEL (VERIFIED shayedafride@gmail.com ONLY — ENFORCED BY FIRESTORE RULES) =====
+export const ADMIN_EMAIL = 'shayedafride@gmail.com';
+
+export function isAdminUser(user: User | null): boolean {
+  return Boolean(
+    user &&
+      user.emailVerified &&
+      user.email &&
+      user.email.toLowerCase() === ADMIN_EMAIL
+  );
+}
+
+export interface AdminUserRow {
+  uid: string;
+  displayName: string;
+  totalXpEarned: number; // integer hundredths
+  updatedAtMs: number | null;
+  rank: number;
+}
+
+export interface AdminXpDayRow {
+  dateKey: string;
+  checkInCount: number;
+  plannerCount: number;
+  exerciseCount: number;
+  challengeCount: number;
+  lastXpDelta: number;
+  updatedAtMs: number | null;
+}
+
+export interface AdminXpEventRow {
+  eventId: string;
+  actionType: string;
+  actionKey: string;
+  dhakaDate: string;
+  xpAmount: number;
+  createdAtMs: number | null;
+}
+
+function timestampToMs(val: unknown): number | null {
+  if (val && typeof val === 'object' && 'toMillis' in val && typeof (val as { toMillis: unknown }).toMillis === 'function') {
+    try {
+      return (val as { toMillis: () => number }).toMillis();
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+export async function fetchAllLeaderboardUsers(): Promise<AdminUserRow[]> {
+  const path = 'leaderboard';
+  try {
+    const q = query(
+      collection(db, path),
+      where('totalXpEarned', '>=', 0),
+      orderBy('totalXpEarned', 'desc'),
+      limit(200)
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d, index) => {
+      const data = d.data();
+      return {
+        uid: d.id,
+        displayName: sanitizeDisplayName(data.displayName, 'Member'),
+        totalXpEarned: Math.max(0, Math.round(Number(data.totalXpEarned) || 0)),
+        updatedAtMs: timestampToMs(data.updatedAt),
+        rank: index + 1,
+      };
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function adminUpdateLeaderboardEntry(
+  uid: string,
+  displayName: string,
+  totalXpEarnedHundredths: number
+): Promise<{ displayName: string; totalXpEarned: number }> {
+  const safeName = sanitizeDisplayName(displayName, 'Member');
+  const safeXp = Math.min(100000000, Math.max(0, Math.round(totalXpEarnedHundredths)));
+  const path = `leaderboard/${uid}`;
+  try {
+    await updateDoc(doc(db, 'leaderboard', uid), {
+      displayName: safeName,
+      totalXpEarned: safeXp,
+      updatedAt: serverTimestamp(),
+    });
+    return { displayName: safeName, totalXpEarned: safeXp };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function adminDeleteUserCloudRecords(uid: string): Promise<void> {
+  const lbRef = doc(db, 'leaderboard', uid);
+  try {
+    const lbSnap = await getDoc(lbRef);
+    if (lbSnap.exists()) {
+      await deleteDoc(lbRef);
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `leaderboard/${uid}`);
+  }
+
+  const cleanupSub = async (sub: 'xpEvents' | 'xpDays') => {
+    const colPath = `users/${uid}/${sub}`;
+    try {
+      let hasMore = true;
+      while (hasMore) {
+        const snap = await getDocs(query(collection(db, colPath), limit(200)));
+        if (snap.empty) {
+          hasMore = false;
+          break;
+        }
+        const batch = writeBatch(db);
+        snap.docs.forEach((d) => batch.delete(d.ref));
+        await batch.commit();
+        if (snap.size < 200) hasMore = false;
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, colPath);
+    }
+  };
+
+  await cleanupSub('xpEvents');
+  await cleanupSub('xpDays');
+}
+
+export async function fetchUserXpAudit(
+  uid: string
+): Promise<{ days: AdminXpDayRow[]; events: AdminXpEventRow[] }> {
+  const daysPath = `users/${uid}/xpDays`;
+  const eventsPath = `users/${uid}/xpEvents`;
+  try {
+    const [daysSnap, eventsSnap] = await Promise.all([
+      getDocs(query(collection(db, daysPath), orderBy('dhakaDate', 'desc'), limit(30))),
+      getDocs(query(collection(db, eventsPath), orderBy('createdAt', 'desc'), limit(50))),
+    ]);
+
+    const days: AdminXpDayRow[] = daysSnap.docs.map((d) => {
+      const data = d.data();
+      return {
+        dateKey: String(data.dhakaDate ?? d.id),
+        checkInCount: Math.max(0, Math.round(Number(data.checkInCount) || 0)),
+        plannerCount: Math.max(0, Math.round(Number(data.plannerCount) || 0)),
+        exerciseCount: Math.max(0, Math.round(Number(data.exerciseCount) || 0)),
+        challengeCount: Math.max(0, Math.round(Number(data.challengeCount) || 0)),
+        lastXpDelta: Math.max(0, Math.round(Number(data.lastXpDelta) || 0)),
+        updatedAtMs: timestampToMs(data.updatedAt),
+      };
+    });
+
+    const events: AdminXpEventRow[] = eventsSnap.docs.map((d) => {
+      const data = d.data();
+      return {
+        eventId: d.id,
+        actionType: String(data.actionType ?? ''),
+        actionKey: String(data.actionKey ?? ''),
+        dhakaDate: String(data.dhakaDate ?? ''),
+        xpAmount: Math.max(0, Math.round(Number(data.xpAmount) || 0)),
+        createdAtMs: timestampToMs(data.createdAt),
+      };
+    });
+
+    return { days, events };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, daysPath);
+  }
+}
+

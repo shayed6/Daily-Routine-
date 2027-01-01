@@ -15,6 +15,7 @@ import {
   MailCheck,
   Pencil,
   Settings,
+  ShieldCheck,
   Sprout,
   Target,
   Trash2,
@@ -60,6 +61,7 @@ interface ProfileScreenProps {
   user: User | null;
   cloudProfile: CloudProfile | null;
   isEmailVerified: boolean;
+  isAdmin: boolean;
   needsPasswordForReauth: boolean;
   onOpenAuthModal: () => void;
   onEditDisplayName: (name: string) => Promise<string>;
@@ -92,6 +94,7 @@ export function ProfileScreen({
   user,
   cloudProfile,
   isEmailVerified,
+  isAdmin,
   needsPasswordForReauth,
   onOpenAuthModal,
   onEditDisplayName,
@@ -783,6 +786,9 @@ export function ProfileScreen({
           </div>
           <div className="divide-y divide-[#EEF2F7]">
             {[
+              ...(isAdmin
+                ? [{ view: 'admin' as SubView, icon: ShieldCheck, title: UI_COPY.modules.admin }]
+                : []),
               { view: 'leaderboard' as SubView, icon: Trophy, title: UI_COPY.modules.leaderboard },
               { view: 'expenses' as SubView, icon: Wallet, title: UI_COPY.modules.expenses },
               { view: 'exercise' as SubView, icon: Activity, title: UI_COPY.modules.exercise },

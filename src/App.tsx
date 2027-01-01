@@ -6,6 +6,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AuthModal } from './components/auth/AuthModal';
 import { AppShell } from './components/layout/AppShell';
+import { AdminScreen } from './components/screens/AdminScreen';
 import { EventsScreen } from './components/screens/EventsScreen';
 import { ExerciseScreen } from './components/screens/ExerciseScreen';
 import { ExpenseScreen } from './components/screens/ExpenseScreen';
@@ -28,9 +29,15 @@ function isPrivacyPath(): boolean {
   return window.location.pathname.replace(/\/+$/, '') === '/privacy';
 }
 
+function isAdminPath(): boolean {
+  return window.location.pathname.replace(/\/+$/, '') === '/admin';
+}
+
 export default function App() {
   const [activeTab, setActiveTab] = useState<MainTab>('home');
-  const [subView, setSubView] = useState<SubView>(() => (isPrivacyPath() ? 'privacy' : null));
+  const [subView, setSubView] = useState<SubView>(() =>
+    isPrivacyPath() ? 'privacy' : isAdminPath() ? 'admin' : null
+  );
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
 
@@ -48,8 +55,10 @@ export default function App() {
     const handlePopState = () => {
       if (isPrivacyPath()) {
         setSubView('privacy');
+      } else if (isAdminPath()) {
+        setSubView('admin');
       } else {
-        setSubView((prev) => (prev === 'privacy' ? null : prev));
+        setSubView((prev) => (prev === 'privacy' || prev === 'admin' ? null : prev));
       }
     };
     window.addEventListener('popstate', handlePopState);
@@ -96,7 +105,11 @@ export default function App() {
       if (!isPrivacyPath()) {
         window.history.pushState({ view: 'privacy' }, '', '/privacy');
       }
-    } else if (isPrivacyPath()) {
+    } else if (view === 'admin') {
+      if (!isAdminPath()) {
+        window.history.pushState({ view: 'admin' }, '', '/admin');
+      }
+    } else if (isPrivacyPath() || isAdminPath()) {
       window.history.pushState({ view }, '', '/');
     }
     setSubView(view);
@@ -112,7 +125,7 @@ export default function App() {
   }, []);
 
   const handleSelectTab = useCallback((tab: MainTab) => {
-    if (isPrivacyPath()) {
+    if (isPrivacyPath() || isAdminPath()) {
       window.history.pushState({ tab }, '', '/');
     }
     setActiveTab(tab);
@@ -132,6 +145,17 @@ export default function App() {
   }
 
   const renderScreen = () => {
+    if (subView === 'admin') {
+      return (
+        <AdminScreen
+          lang={lang}
+          user={authState.user}
+          isAdmin={authState.isAdmin}
+          onOpenAuthModal={() => setAuthModalOpen(true)}
+          onNotify={showToast}
+        />
+      );
+    }
     if (subView === 'leaderboard') {
       return (
         <LeaderboardScreen
@@ -237,6 +261,7 @@ export default function App() {
             user={authState.user}
             cloudProfile={authState.cloudProfile}
             isEmailVerified={authState.isEmailVerified}
+            isAdmin={authState.isAdmin}
             needsPasswordForReauth={authState.needsPasswordForReauth}
             onOpenAuthModal={() => setAuthModalOpen(true)}
             onEditDisplayName={authState.editDisplayName}
@@ -259,10 +284,16 @@ export default function App() {
         unreadCount={unreadCount}
         userName={displayUserName}
         userLevel={displayLevel}
+        isAdmin={authState.isAdmin}
         pageTitle={pageTitle}
         onSelectTab={handleSelectTab}
         onSelectSubView={handleOpenSubView}
-        onBackFromSubView={() => setSubView(null)}
+        onBackFromSubView={() => {
+          if (isAdminPath()) {
+            window.history.pushState({ tab: activeTab }, '', '/');
+          }
+          setSubView(null);
+        }}
         onToggleLanguage={app.toggleLanguage}
         toastMessage={toastMessage}
       >
