@@ -1,15 +1,26 @@
 import { initializeApp } from 'firebase/app';
 import {
+  EmailAuthProvider,
   GoogleAuthProvider,
+  User,
   createUserWithEmailAndPassword,
+  deleteUser,
   getAuth,
+  onAuthStateChanged,
+  reauthenticateWithCredential,
+  reauthenticateWithPopup,
+  sendEmailVerification,
+  sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
+  updateProfile,
 } from 'firebase/auth';
 import {
   collection,
+  deleteDoc,
   doc,
+  getCountFromServer,
   getDoc,
   getDocFromServer,
   getDocs,
@@ -17,22 +28,29 @@ import {
   limit,
   orderBy,
   query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 import {
-  CollectedTree,
-  GardenPlot,
-  LAND_COST_POINTS,
-  LEVEL_XP_STEP_HUNDREDTHS,
-  MAX_GARDEN_PLOTS,
-  MAX_WATERINGS_TO_GROW,
-  WALLET_UNIT_VERSION,
+  CHALLENGE_DAILY_CAP,
+  CHALLENGE_XP_REWARD,
+  CHECKIN_DAILY_CAP,
+  CHECKIN_XP_REWARD,
+  EXERCISE_DAILY_CAP,
+  EXERCISE_XP_REWARD,
+  PLANNER_DAILY_CAP,
+  PLANNER_XP_REWARD,
 } from '../types/app';
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 export enum OperationType {
   CREATE = 'create',
@@ -82,14 +100,12 @@ export function handleFirestoreError(
     operationType,
     path,
   };
-  console.error('Firestore Error:', JSON.stringify(errInfo));
+  console.error('Firestore Error: ', JSON.stringify(errInfo));
   throw new Error(JSON.stringify(errInfo));
 }
 
-let connectionTested = false;
-export async function testFirestoreConnection(): Promise<void> {
-  if (connectionTested) return;
-  connectionTested = true;
+// Startup connection check (no retries/spam)
+export async function testConnection(): Promise<void> {
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
@@ -99,161 +115,401 @@ export async function testFirestoreConnection(): Promise<void> {
   }
 }
 
-export interface SyncedProgressPayload {
-  ownerId: string;
-  walletUnitVersion: number;
-  level: number;
-  xp: number; // integer hundredths (0..9999)
-  totalXpEarned: number; // integer hundredths
-  points: number; // integer hundredths
-  coins: number; // integer hundredths
-  streakDays: number;
-  activePlotId: string;
-  plots: GardenPlot[];
-  collectedTrees: CollectedTree[];
+export function sanitizeDisplayName(raw: string | null | undefined, fallback = 'Member'): string {
+  const cleaned = (raw ?? '').trim().replace(/\s+/g, ' ').slice(0, 60);
+  return cleaned.length > 0 ? cleaned : fallback.slice(0, 60);
 }
 
-export interface LeaderboardEntry {
+export function getDhakaDateISO(date: Date = new Date()): string {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Dhaka',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(date);
+  const y = parts.find((p) => p.type === 'year')?.value ?? '2027';
+  const m = parts.find((p) => p.type === 'month')?.value ?? '01';
+  const d = parts.find((p) => p.type === 'day')?.value ?? '01';
+  return `${y}-${m}-${d}`;
+}
+
+function sanitizeActionKey(raw: string): string {
+  const cleaned = raw.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 80);
+  return cleaned || 'item';
+}
+
+export interface CloudProfile {
   ownerId: string;
   displayName: string;
   totalXpEarned: number; // integer hundredths
 }
 
-export interface WalletLedgerEntry {
-  id: string;
-  action: string;
-  refId: string;
-  dhakaDate: string;
-  xpDelta: number;
-  pointsDelta: number;
-  coinsDelta: number;
+export interface LeaderboardRow {
+  uid: string;
+  displayName: string;
+  totalXpEarned: number; // integer hundredths
+  rank: number;
 }
 
-export async function signInWithGooglePopup() {
-  return signInWithPopup(auth, googleProvider);
+export type CloudXpActionType = 'checkin' | 'planner' | 'exercise' | 'challenge';
+
+export interface AwardCloudXpResult {
+  awarded: boolean;
+  reason?: 'unverified' | 'duplicate' | 'daily_limit' | 'error';
+  newTotalXpEarned?: number;
+  xpDelta?: number;
 }
 
-export async function signInWithEmail(email: string, password: string) {
-  return signInWithEmailAndPassword(auth, email.trim(), password);
+// ===== AUTH HELPERS =====
+export { onAuthStateChanged };
+export type { User };
+
+export async function signInWithGooglePopup(): Promise<User> {
+  const cred = await signInWithPopup(auth, googleProvider);
+  return cred.user;
 }
 
-export async function signUpWithEmail(email: string, password: string) {
-  return createUserWithEmailAndPassword(auth, email.trim(), password);
+export async function signInWithEmail(email: string, password: string): Promise<User> {
+  const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+  return cred.user;
 }
 
-export async function signOutAccount() {
-  return signOut(auth);
+export async function createAccountWithEmail(
+  displayName: string,
+  email: string,
+  password: string
+): Promise<User> {
+  const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+  const safeName = sanitizeDisplayName(displayName, 'Member');
+  await updateProfile(cred.user, { displayName: safeName });
+  await sendEmailVerification(cred.user);
+  return cred.user;
 }
 
-// READ-ONLY: Signed-in owner reads their own wallet/garden doc.
-// All writes are performed strictly by the Cloudflare Worker service account.
-export async function pullProgressFromCloud(
-  userId: string
-): Promise<SyncedProgressPayload | null> {
-  const path = `users/${userId}/sync/progress`;
+export async function resendVerificationEmail(user: User): Promise<void> {
+  await sendEmailVerification(user);
+}
+
+export async function requestPasswordReset(email: string): Promise<void> {
+  await sendPasswordResetEmail(auth, email.trim());
+}
+
+export async function signOutUser(): Promise<void> {
+  await signOut(auth);
+}
+
+export async function refreshAuthUser(user: User): Promise<User> {
+  await user.reload();
+  await user.getIdToken(true);
+  return auth.currentUser ?? user;
+}
+
+export function isPasswordProvider(user: User): boolean {
+  return user.providerData.some((p) => p.providerId === 'password');
+}
+
+export function isGoogleProvider(user: User): boolean {
+  return user.providerData.some((p) => p.providerId === 'google.com');
+}
+
+// ===== CLOUD PROFILE (ONLY displayName & totalXpEarned) =====
+export async function ensureCloudProfile(user: User): Promise<CloudProfile | null> {
+  if (!user.emailVerified) return null;
+  const path = `leaderboard/${user.uid}`;
+  const ref = doc(db, 'leaderboard', user.uid);
   try {
-    const snap = await getDoc(doc(db, 'users', userId, 'sync', 'progress'));
-    if (!snap.exists()) return null;
-    const data = snap.data();
-    const isV2 = Number(data.walletUnitVersion) === WALLET_UNIT_VERSION;
-    const scale = isV2 ? 1 : 100;
-    const totalXpEarned = Math.max(0, Math.round((Number(data.totalXpEarned) || 0) * scale));
-    const rawPlots = Array.isArray(data.plots) ? (data.plots as GardenPlot[]) : [];
-    const normalizedPlots: GardenPlot[] = rawPlots.slice(0, MAX_GARDEN_PLOTS).map((p, idx) => ({
-      id: String(p.id ?? `plot-${idx + 1}`),
-      plotNumber: idx + 1,
-      owned: Boolean(p.owned),
-      landCostPoints: p.owned ? 0 : LAND_COST_POINTS,
-      tree: p.tree
-        ? {
-            speciesId: String(p.tree.speciesId ?? 'tulsi'),
-            waterLevel: Math.max(0, Math.min(100, Math.round(Number(p.tree.waterLevel) || 25))),
-            wateringsCount: Math.max(
-              0,
-              Math.min(
-                MAX_WATERINGS_TO_GROW,
-                typeof p.tree.wateringsCount === 'number'
-                  ? Math.round(p.tree.wateringsCount)
-                  : Math.round(((Number(p.tree.growthPoints) || 0) / 100) * MAX_WATERINGS_TO_GROW)
-              )
-            ),
-            growthPoints: Math.max(0, Math.min(100, Math.round(Number(p.tree.growthPoints) || 0))),
-            lastWateredDate: p.tree.lastWateredDate ? String(p.tree.lastWateredDate) : undefined,
-            stage: p.tree.stage ?? 'seed',
-            plantedAt: String(p.tree.plantedAt ?? ''),
-          }
-        : null,
-    }));
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      const data = snap.data();
+      return {
+        ownerId: String(data.ownerId ?? user.uid),
+        displayName: sanitizeDisplayName(data.displayName, user.displayName || 'Member'),
+        totalXpEarned: Math.max(0, Math.round(Number(data.totalXpEarned) || 0)),
+      };
+    }
 
+    // New cloud account ALWAYS starts at 0 XP (guest XP is never added on login)
+    const displayName = sanitizeDisplayName(user.displayName, 'Member');
+    await setDoc(ref, {
+      ownerId: user.uid,
+      displayName,
+      totalXpEarned: 0,
+      updatedAt: serverTimestamp(),
+    });
     return {
-      ownerId: String(data.ownerId ?? userId),
-      walletUnitVersion: WALLET_UNIT_VERSION,
-      level: Math.floor(totalXpEarned / LEVEL_XP_STEP_HUNDREDTHS) + 1,
-      xp: totalXpEarned % LEVEL_XP_STEP_HUNDREDTHS,
-      totalXpEarned,
-      points: Math.max(0, Math.round((Number(data.points) || 0) * scale)),
-      coins: Math.max(0, Math.round((Number(data.coins) || 0) * scale)),
-      streakDays: Math.max(0, Math.floor(Number(data.streakDays) || 0)),
-      activePlotId: String(data.activePlotId ?? 'plot-1'),
-      plots: normalizedPlots,
-      collectedTrees: Array.isArray(data.collectedTrees)
-        ? (data.collectedTrees as CollectedTree[]).slice(0, 200)
-        : [],
+      ownerId: user.uid,
+      displayName,
+      totalXpEarned: 0,
     };
   } catch (error) {
-    handleFirestoreError(error, OperationType.GET, path);
+    handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
 
-// READ-ONLY: Signed-in owner reads their own immutable wallet audit log.
-export async function fetchWalletLedger(
-  userId: string,
-  maxItems = 20
-): Promise<WalletLedgerEntry[]> {
-  const path = `users/${userId}/ledger`;
+export async function updateCloudDisplayName(user: User, newName: string): Promise<string> {
+  const safeName = sanitizeDisplayName(newName, 'Member');
+  await updateProfile(user, { displayName: safeName });
+
+  if (user.emailVerified) {
+    const path = `leaderboard/${user.uid}`;
+    const ref = doc(db, 'leaderboard', user.uid);
+    try {
+      const snap = await getDoc(ref);
+      if (snap.exists()) {
+        await updateDoc(ref, {
+          displayName: safeName,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(ref, {
+          ownerId: user.uid,
+          displayName: safeName,
+          totalXpEarned: 0,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+  }
+  return safeName;
+}
+
+// ===== ATOMIC XP AWARD (STRICT RULES: xpEvent + xpDay + leaderboard in ONE batch) =====
+const ACTION_XP_MAP: Record<CloudXpActionType, number> = {
+  checkin: CHECKIN_XP_REWARD, // 50 = 0.5 XP
+  planner: PLANNER_XP_REWARD, // 25 = 0.25 XP
+  exercise: EXERCISE_XP_REWARD, // 50 = 0.5 XP
+  challenge: CHALLENGE_XP_REWARD, // 50 = 0.5 XP
+};
+
+const ACTION_CAP_MAP: Record<CloudXpActionType, number> = {
+  checkin: CHECKIN_DAILY_CAP, // 4/day
+  planner: PLANNER_DAILY_CAP, // 10/day
+  exercise: EXERCISE_DAILY_CAP, // 1/day
+  challenge: CHALLENGE_DAILY_CAP, // 1/day
+};
+
+export async function awardCloudXpAtomic(
+  user: User,
+  actionType: CloudXpActionType,
+  rawActionKey: string
+): Promise<AwardCloudXpResult> {
+  if (!user.emailVerified) {
+    return { awarded: false, reason: 'unverified' };
+  }
+
+  const uid = user.uid;
+  const dhakaDate = getDhakaDateISO();
+  const actionKey =
+    actionType === 'exercise' || actionType === 'challenge'
+      ? 'daily'
+      : sanitizeActionKey(rawActionKey);
+  const eventId = `${actionType}_${dhakaDate}_${actionKey}`;
+  const xpDelta = ACTION_XP_MAP[actionType];
+  const dailyCap = ACTION_CAP_MAP[actionType];
+
+  const leaderboardRef = doc(db, 'leaderboard', uid);
+  const xpDayRef = doc(db, 'users', uid, 'xpDays', dhakaDate);
+  const xpEventRef = doc(db, 'users', uid, 'xpEvents', eventId);
+
   try {
-    const q = query(
-      collection(db, 'users', userId, 'ledger'),
-      orderBy('createdAt', 'desc'),
-      limit(Math.max(1, Math.min(50, maxItems)))
-    );
-    const snap = await getDocs(q);
-    return snap.docs.map((d) => {
-      const data = d.data();
-      return {
-        id: d.id,
-        action: String(data.action ?? ''),
-        refId: String(data.refId ?? ''),
-        dhakaDate: String(data.dhakaDate ?? ''),
-        xpDelta: Math.round(Number(data.xpDelta) || 0),
-        pointsDelta: Math.round(Number(data.pointsDelta) || 0),
-        coinsDelta: Math.round(Number(data.coinsDelta) || 0),
-      };
+    // Ensure leaderboard profile exists first (outside XP award batch)
+    let lbSnap = await getDoc(leaderboardRef);
+    if (!lbSnap.exists()) {
+      await ensureCloudProfile(user);
+      lbSnap = await getDoc(leaderboardRef);
+    }
+    if (!lbSnap.exists()) {
+      return { awarded: false, reason: 'error' };
+    }
+
+    const [eventSnap, daySnap] = await Promise.all([getDoc(xpEventRef), getDoc(xpDayRef)]);
+    if (eventSnap.exists()) {
+      return { awarded: false, reason: 'duplicate' };
+    }
+
+    const prevTotalXp = Math.max(0, Math.round(Number(lbSnap.data().totalXpEarned) || 0));
+    const dayExists = daySnap.exists();
+    const prevCounts = dayExists
+      ? {
+          checkInCount: Math.max(0, Math.round(Number(daySnap.data().checkInCount) || 0)),
+          plannerCount: Math.max(0, Math.round(Number(daySnap.data().plannerCount) || 0)),
+          exerciseCount: Math.max(0, Math.round(Number(daySnap.data().exerciseCount) || 0)),
+          challengeCount: Math.max(0, Math.round(Number(daySnap.data().challengeCount) || 0)),
+        }
+      : {
+          checkInCount: 0,
+          plannerCount: 0,
+          exerciseCount: 0,
+          challengeCount: 0,
+        };
+
+    const currentForType =
+      actionType === 'checkin'
+        ? prevCounts.checkInCount
+        : actionType === 'planner'
+          ? prevCounts.plannerCount
+          : actionType === 'exercise'
+            ? prevCounts.exerciseCount
+            : prevCounts.challengeCount;
+
+    if (currentForType >= dailyCap) {
+      return { awarded: false, reason: 'daily_limit' };
+    }
+
+    const nextCounts = {
+      checkInCount: prevCounts.checkInCount + (actionType === 'checkin' ? 1 : 0),
+      plannerCount: prevCounts.plannerCount + (actionType === 'planner' ? 1 : 0),
+      exerciseCount: prevCounts.exerciseCount + (actionType === 'exercise' ? 1 : 0),
+      challengeCount: prevCounts.challengeCount + (actionType === 'challenge' ? 1 : 0),
+    };
+    const nextTotalXp = prevTotalXp + xpDelta;
+
+    const batch = writeBatch(db);
+
+    batch.set(xpEventRef, {
+      ownerId: uid,
+      actionType,
+      actionKey,
+      dhakaDate,
+      xpAmount: xpDelta,
+      createdAt: serverTimestamp(),
     });
+
+    const dayPayload = {
+      ownerId: uid,
+      dhakaDate,
+      ...nextCounts,
+      lastEventId: eventId,
+      lastXpDelta: xpDelta,
+      updatedAt: serverTimestamp(),
+    };
+
+    if (dayExists) {
+      batch.update(xpDayRef, dayPayload);
+    } else {
+      batch.set(xpDayRef, dayPayload);
+    }
+
+    batch.update(leaderboardRef, {
+      totalXpEarned: nextTotalXp,
+      updatedAt: serverTimestamp(),
+    });
+
+    await batch.commit();
+
+    return {
+      awarded: true,
+      newTotalXpEarned: nextTotalXp,
+      xpDelta,
+    };
   } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, path);
+    handleFirestoreError(error, OperationType.WRITE, `users/${uid}/xpEvents/${eventId}`);
   }
 }
 
-// READ-ONLY: Signed-in users read leaderboard (displayName + totalXpEarned ONLY).
-export async function fetchLeaderboardTop(maxItems = 20): Promise<LeaderboardEntry[]> {
+// ===== LEADERBOARD (TOP 50 BY XP, SIGNED-IN ONLY, NO EMAIL) =====
+export async function fetchLeaderboardTop50(
+  currentUser: User,
+  myTotalXpEarned: number | null
+): Promise<{ rows: LeaderboardRow[]; myRank: number | null }> {
   const path = 'leaderboard';
   try {
     const q = query(
-      collection(db, 'leaderboard'),
+      collection(db, path),
+      where('totalXpEarned', '>=', 0),
       orderBy('totalXpEarned', 'desc'),
-      limit(Math.max(1, Math.min(50, maxItems)))
+      limit(50)
     );
     const snap = await getDocs(q);
-    return snap.docs.map((d) => {
+    const rows: LeaderboardRow[] = snap.docs.map((d, index) => {
       const data = d.data();
       return {
-        ownerId: String(data.ownerId ?? d.id),
-        displayName: String(data.displayName ?? 'Player').slice(0, 60),
+        uid: d.id,
+        displayName: sanitizeDisplayName(data.displayName, 'Member'),
         totalXpEarned: Math.max(0, Math.round(Number(data.totalXpEarned) || 0)),
+        rank: index + 1,
       };
     });
+
+    const inTop = rows.find((r) => r.uid === currentUser.uid);
+    if (inTop) {
+      return { rows, myRank: inTop.rank };
+    }
+
+    if (myTotalXpEarned !== null) {
+      const higherQuery = query(
+        collection(db, path),
+        where('totalXpEarned', '>', myTotalXpEarned)
+      );
+      const higherSnap = await getCountFromServer(higherQuery);
+      return { rows, myRank: higherSnap.data().count + 1 };
+    }
+
+    return { rows, myRank: null };
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
   }
+}
+
+// ===== DELETE ACCOUNT (RE-LOGIN + DELETE CLOUD DATA + DELETE AUTH USER) =====
+export async function reauthenticateUser(user: User, password?: string): Promise<void> {
+  if (isGoogleProvider(user) && !password) {
+    await reauthenticateWithPopup(user, googleProvider);
+    return;
+  }
+  if (isPasswordProvider(user)) {
+    if (!user.email || !password) {
+      throw new Error('PASSWORD_REQUIRED');
+    }
+    const credential = EmailAuthProvider.credential(user.email, password);
+    await reauthenticateWithCredential(user, credential);
+    return;
+  }
+  await reauthenticateWithPopup(user, googleProvider);
+}
+
+export async function deleteAccountAndCloudData(user: User): Promise<void> {
+  const uid = user.uid;
+
+  // 1. Delete leaderboard doc FIRST so rules allow deleting xpEvents & xpDays
+  const lbRef = doc(db, 'leaderboard', uid);
+  try {
+    const lbSnap = await getDoc(lbRef);
+    if (lbSnap.exists()) {
+      await deleteDoc(lbRef);
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `leaderboard/${uid}`);
+  }
+
+  // 2. Delete all xpEvents and xpDays in batches (bounded at 400 per commit)
+  const cleanupSubcollection = async (sub: 'xpEvents' | 'xpDays') => {
+    const colPath = `users/${uid}/${sub}`;
+    try {
+      let hasMore = true;
+      while (hasMore) {
+        const snap = await getDocs(
+          query(collection(db, colPath), where('ownerId', '==', uid), limit(200))
+        );
+        if (snap.empty) {
+          hasMore = false;
+          break;
+        }
+        const batch = writeBatch(db);
+        snap.docs.forEach((d) => batch.delete(d.ref));
+        await batch.commit();
+        if (snap.size < 200) hasMore = false;
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, colPath);
+    }
+  };
+
+  await cleanupSubcollection('xpEvents');
+  await cleanupSubcollection('xpDays');
+
+  // 3. Delete Firebase Auth account
+  await deleteUser(user);
 }

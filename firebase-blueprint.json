@@ -1,135 +1,8 @@
 {
   "entities": {
-    "UserSyncProgress": {
-      "title": "UserSyncProgress",
-      "description": "Server-authoritative wallet & garden state (XP, level, points, coins in integer hundredths; max 4 plots; collected trees; Asia/Dhaka daily reward tracker). Readable only by the owning user. Writable ONLY by the Cloudflare Worker service account.",
-      "type": "object",
-      "properties": {
-        "ownerId": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "walletUnitVersion": {
-          "type": "number"
-        },
-        "level": {
-          "type": "number"
-        },
-        "xp": {
-          "type": "number"
-        },
-        "totalXpEarned": {
-          "type": "number"
-        },
-        "points": {
-          "type": "number"
-        },
-        "coins": {
-          "type": "number"
-        },
-        "streakDays": {
-          "type": "number"
-        },
-        "activePlotId": {
-          "type": "string",
-          "maxLength": 64,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "plots": {
-          "type": "array",
-          "description": "Bounded list of up to 4 garden land plots."
-        },
-        "collectedTrees": {
-          "type": "array",
-          "description": "Bounded list of up to 200 grown trees moved to the user's collection."
-        },
-        "withdrawalsEnabled": {
-          "type": "boolean"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
-      },
-      "required": [
-        "ownerId",
-        "walletUnitVersion",
-        "level",
-        "xp",
-        "totalXpEarned",
-        "points",
-        "coins",
-        "streakDays",
-        "activePlotId",
-        "plots",
-        "collectedTrees",
-        "withdrawalsEnabled",
-        "updatedAt"
-      ]
-    },
-    "WalletLedgerEntry": {
-      "title": "WalletLedgerEntry",
-      "description": "Immutable audit log entry written ONLY by the Cloudflare Worker for every wallet/garden transaction. No personal text or amounts supplied by client.",
-      "type": "object",
-      "properties": {
-        "ownerId": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "action": {
-          "type": "string",
-          "maxLength": 40
-        },
-        "refId": {
-          "type": "string",
-          "maxLength": 80
-        },
-        "dhakaDate": {
-          "type": "string",
-          "maxLength": 10
-        },
-        "xpDelta": {
-          "type": "number"
-        },
-        "pointsDelta": {
-          "type": "number"
-        },
-        "coinsDelta": {
-          "type": "number"
-        },
-        "balanceAfterXp": {
-          "type": "number"
-        },
-        "balanceAfterPoints": {
-          "type": "number"
-        },
-        "balanceAfterCoins": {
-          "type": "number"
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        }
-      },
-      "required": [
-        "ownerId",
-        "action",
-        "refId",
-        "dhakaDate",
-        "xpDelta",
-        "pointsDelta",
-        "coinsDelta",
-        "balanceAfterXp",
-        "balanceAfterPoints",
-        "balanceAfterCoins",
-        "createdAt"
-      ]
-    },
     "LeaderboardEntry": {
       "title": "LeaderboardEntry",
-      "description": "Minimal non-PII leaderboard entry readable only by signed-in users, containing display name and total XP (integer hundredths). Writable ONLY by the Cloudflare Worker service account.",
+      "description": "Cloud profile and leaderboard entry containing ONLY display name and lifetime XP (in integer hundredths; 100 XP = 10000 = 1 level). Never stores email, photo, or personal records. Readable only by signed-in users.",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -156,26 +29,122 @@
         "totalXpEarned",
         "updatedAt"
       ]
+    },
+    "XpDayCounter": {
+      "title": "XpDayCounter",
+      "description": "Per-user Asia/Dhaka daily XP counter enforcing daily action limits (check-in 4/day, planner 10/day, exercise 1/day, challenge 1/day) atomically with xpEvents and leaderboard.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "dhakaDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "checkInCount": {
+          "type": "number"
+        },
+        "plannerCount": {
+          "type": "number"
+        },
+        "exerciseCount": {
+          "type": "number"
+        },
+        "challengeCount": {
+          "type": "number"
+        },
+        "lastEventId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "lastXpDelta": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "dhakaDate",
+        "checkInCount",
+        "plannerCount",
+        "exerciseCount",
+        "challengeCount",
+        "lastEventId",
+        "lastXpDelta",
+        "updatedAt"
+      ]
+    },
+    "XpEvent": {
+      "title": "XpEvent",
+      "description": "Immutable unique record per rewarded action per Asia/Dhaka day. Deterministic document ID prevents duplicate awards. Never editable.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actionType": {
+          "type": "string",
+          "enum": ["checkin", "planner", "exercise", "challenge"]
+        },
+        "actionKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "dhakaDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "xpAmount": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "actionType",
+        "actionKey",
+        "dhakaDate",
+        "xpAmount",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
-    "/users/{userId}/sync/{syncDocId}": {
-      "schema": {
-        "$ref": "#/entities/UserSyncProgress"
-      },
-      "description": "Server-authoritative wallet and garden document. Signed-in owner can READ only; all client writes are denied."
-    },
-    "/users/{userId}/ledger/{entryId}": {
-      "schema": {
-        "$ref": "#/entities/WalletLedgerEntry"
-      },
-      "description": "Immutable per-user wallet transaction log. Signed-in owner can READ only; all client writes are denied."
-    },
     "/leaderboard/{userId}": {
       "schema": {
         "$ref": "#/entities/LeaderboardEntry"
       },
-      "description": "Signed-in-only XP leaderboard (displayName and totalXpEarned only). All client writes are denied."
+      "description": "Signed-in-only XP leaderboard storing ONLY displayName and totalXpEarned (integer hundredths). Atomic updates verified against xpDays and xpEvents."
+    },
+    "/users/{userId}/xpDays/{dateKey}": {
+      "schema": {
+        "$ref": "#/entities/XpDayCounter"
+      },
+      "description": "Owner-only daily XP counter keyed by Asia/Dhaka YYYY-MM-DD date. Enforces daily caps atomically with xpEvents and leaderboard."
+    },
+    "/users/{userId}/xpEvents/{eventId}": {
+      "schema": {
+        "$ref": "#/entities/XpEvent"
+      },
+      "description": "Owner-only immutable unique XP event per action per Asia/Dhaka day. No updates allowed; deletable only during full account deletion."
     }
   }
 }

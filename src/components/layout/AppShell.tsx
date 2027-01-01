@@ -14,8 +14,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { UI_COPY, tx } from '../../data/translations';
-import { ASSETS, Language, MainTab, SubView } from '../../types/app';
-import { SafeImage } from '../ui/SafeImage';
+import { Language, MainTab, SubView } from '../../types/app';
 
 interface AppShellProps {
   activeTab: MainTab;
@@ -40,10 +39,10 @@ const NAV_TABS: { id: MainTab; icon: React.ComponentType<{ className?: string; s
   { id: 'profile', icon: User },
 ];
 
-const MODULE_LINKS: { id: Exclude<SubView, null>; icon: React.ComponentType<{ className?: string; strokeWidth?: number }> }[] = [
+const MODULE_LINKS: { id: Exclude<SubView, null | 'privacy'>; icon: React.ComponentType<{ className?: string; strokeWidth?: number }> }[] = [
+  { id: 'leaderboard', icon: Trophy },
   { id: 'expenses', icon: Wallet },
   { id: 'exercise', icon: Activity },
-  { id: 'garden', icon: Sprout },
   { id: 'growth', icon: TrendingUp },
 ];
 
@@ -187,11 +186,9 @@ export function AppShell({
             }}
             className="w-full flex items-center gap-3 text-left rounded-xl p-1.5 hover:bg-[#F5F8FC] transition-colors cursor-pointer"
           >
-            <SafeImage
-              src={ASSETS.avatar}
-              alt={userName}
-              className="w-9 h-9 rounded-full object-cover shrink-0 ring-1 ring-[#123B70]/10"
-            />
+            <div className="w-9 h-9 rounded-full bg-[#EAF1FA] text-[#123B70] ring-1 ring-[#123B70]/10 flex items-center justify-center shrink-0">
+              <User className="w-4.5 h-4.5" strokeWidth={2} />
+            </div>
             <div className="min-w-0">
               <div className="text-sm font-semibold text-[#172B4D] truncate">{userName}</div>
               <div className="text-xs text-[#718096] tabular-nums">
@@ -265,11 +262,9 @@ export function AppShell({
                 aria-label={tx(UI_COPY.profile.title, lang)}
                 className="lg:hidden min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center cursor-pointer"
               >
-                <SafeImage
-                  src={ASSETS.avatar}
-                  alt={userName}
-                  className="w-8 h-8 rounded-full object-cover ring-1 ring-[#123B70]/15"
-                />
+                <div className="w-8 h-8 rounded-full bg-[#EAF1FA] text-[#123B70] ring-1 ring-[#123B70]/15 flex items-center justify-center">
+                  <User className="w-4 h-4" strokeWidth={2} />
+                </div>
               </button>
             </div>
           </div>

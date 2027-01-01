@@ -30,7 +30,10 @@ export function ExpenseScreen({ state, onAddExpense, onDeleteExpense }: ExpenseS
     [state.expenses]
   );
   const remaining = state.settings.monthlyBudget - totalExpense;
-  const budgetPct = Math.min(100, Math.round((totalExpense / Math.max(1, state.settings.monthlyBudget)) * 100));
+  const budgetPct =
+    state.settings.monthlyBudget > 0
+      ? Math.min(100, Math.round((totalExpense / state.settings.monthlyBudget) * 100))
+      : 0;
 
   const categoryBreakdown = useMemo(() => {
     const map: Record<string, number> = {};
@@ -124,24 +127,32 @@ export function ExpenseScreen({ state, onAddExpense, onDeleteExpense }: ExpenseS
           <h3 className="text-base font-bold text-[#172B4D] mb-3.5">
             {lang === 'bn' ? 'ক্যাটাগরি অনুযায়ী ব্যয়' : 'Spending by Category'}
           </h3>
-          <div className="space-y-3.5">
-            {categoryBreakdown.map((item) => (
-              <div key={item.cat}>
-                <div className="flex items-center justify-between text-xs mb-1">
-                  <span className="font-semibold text-[#172B4D]">{getCategoryLabel(item.cat, lang)}</span>
-                  <span className="text-[#718096] tabular-nums">
-                    ৳{item.value.toLocaleString()} · {item.pct}%
-                  </span>
+          {categoryBreakdown.length === 0 ? (
+            <p className="text-sm text-[#718096] py-6 text-center">
+              {lang === 'bn'
+                ? 'খরচ যোগ করলে ক্যাটাগরি অনুযায়ী হিসাব এখানে দেখাবে।'
+                : 'Add an expense to see your spending breakdown.'}
+            </p>
+          ) : (
+            <div className="space-y-3.5">
+              {categoryBreakdown.map((item) => (
+                <div key={item.cat}>
+                  <div className="flex items-center justify-between text-xs mb-1">
+                    <span className="font-semibold text-[#172B4D]">{getCategoryLabel(item.cat, lang)}</span>
+                    <span className="text-[#718096] tabular-nums">
+                      ৳{item.value.toLocaleString()} · {item.pct}%
+                    </span>
+                  </div>
+                  <div className="h-2 rounded-full bg-[#EEF2F7] overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-[#2468C9]"
+                      style={{ width: `${item.pct}%` }}
+                    />
+                  </div>
                 </div>
-                <div className="h-2 rounded-full bg-[#EEF2F7] overflow-hidden">
-                  <div
-                    className="h-full rounded-full bg-[#2468C9]"
-                    style={{ width: `${item.pct}%` }}
-                  />
-                </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </section>
 
         <section className="lg:col-span-7 surface-card rounded-2xl overflow-hidden">
@@ -167,37 +178,45 @@ export function ExpenseScreen({ state, onAddExpense, onDeleteExpense }: ExpenseS
             </div>
           </div>
 
-          <div className="divide-y divide-[#EEF2F7]">
-            {visibleEntries.map((entry) => (
-              <div key={entry.id} className="px-5 py-3.5 flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <div className="text-sm font-semibold text-[#172B4D] truncate">
-                    {entry.title}
+          {visibleEntries.length === 0 ? (
+            <div className="py-10 px-6 text-center text-sm text-[#718096]">
+              {lang === 'bn'
+                ? 'এখনো কোনো লেনদেন যোগ করা হয়নি।'
+                : 'No transactions recorded yet.'}
+            </div>
+          ) : (
+            <div className="divide-y divide-[#EEF2F7]">
+              {visibleEntries.map((entry) => (
+                <div key={entry.id} className="px-5 py-3.5 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-sm font-semibold text-[#172B4D] truncate">
+                      {entry.title}
+                    </div>
+                    <div className="text-xs text-[#718096] tabular-nums mt-0.5">
+                      {getCategoryLabel(entry.category, lang)} · {entry.date}
+                    </div>
                   </div>
-                  <div className="text-xs text-[#718096] tabular-nums mt-0.5">
-                    {getCategoryLabel(entry.category, lang)} · {entry.date}
+                  <div className="flex items-center gap-1 shrink-0">
+                    <span
+                      className={`text-sm font-bold tabular-nums ${
+                        entry.type === 'income' ? 'text-[#18A66A]' : 'text-[#172B4D]'
+                      }`}
+                    >
+                      {entry.type === 'income' ? '+' : '-'}৳{entry.amount.toLocaleString()}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onDeleteExpense(entry.id)}
+                      aria-label={tx(UI_COPY.planner.delete, lang)}
+                      className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-xl text-[#94A3B8] hover:text-[#DC2626] cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" strokeWidth={1.9} />
+                    </button>
                   </div>
                 </div>
-                <div className="flex items-center gap-1 shrink-0">
-                  <span
-                    className={`text-sm font-bold tabular-nums ${
-                      entry.type === 'income' ? 'text-[#18A66A]' : 'text-[#172B4D]'
-                    }`}
-                  >
-                    {entry.type === 'income' ? '+' : '-'}৳{entry.amount.toLocaleString()}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => onDeleteExpense(entry.id)}
-                    aria-label={tx(UI_COPY.planner.delete, lang)}
-                    className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-xl text-[#94A3B8] hover:text-[#DC2626] cursor-pointer"
-                  >
-                    <Trash2 className="w-4 h-4" strokeWidth={1.9} />
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </section>
       </div>
 

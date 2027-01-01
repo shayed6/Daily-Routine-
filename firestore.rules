@@ -7,40 +7,321 @@ service cloud.firestore {
     }
 
     // Hardened Global Helpers
-    function isValidId(id) {
-      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    function incoming() {
+      return request.resource.data;
     }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
     function isSignedIn() {
       return request.auth != null;
     }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
     function isOwner(userId) {
       return isSignedIn() && request.auth.uid == userId;
     }
 
-    // Server-authoritative wallet & garden state (XP, points, coins, plots, collectedTrees).
-    // Signed-in users can READ their own document only.
-    // Client writes are strictly FORBIDDEN — only the Cloudflare Worker service account may write.
-    match /users/{userId}/sync/{syncDocId} {
-      allow get: if isOwner(userId) && isValidId(userId) && syncDocId == 'progress';
-      allow list: if false;
-      allow create, update, delete: if false;
+    // Server-side Asia/Dhaka (UTC+6) YYYY-MM-DD date derived strictly from request.time
+    function dhakaDateNow() {
+      let d = request.time + duration.value(6, 'h');
+      let m = d.month() < 10 ? '0' + string(d.month()) : string(d.month());
+      let day = d.day() < 10 ? '0' + string(d.day()) : string(d.day());
+      return string(d.year()) + '-' + m + '-' + day;
     }
 
-    // Immutable per-user wallet transaction audit log.
-    // Signed-in users can READ their own ledger entries only.
-    // Client writes are strictly FORBIDDEN — written only by the Cloudflare Worker.
-    match /users/{userId}/ledger/{entryId} {
-      allow get: if isOwner(userId) && isValidId(userId) && isValidId(entryId);
-      allow list: if isOwner(userId) && isValidId(userId) && resource.data.ownerId == userId;
-      allow create, update, delete: if false;
+    function isValidActionKey(key) {
+      return key is string
+        && key.size() >= 1
+        && key.size() <= 80
+        && key.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
-    // Signed-in-only XP Leaderboard (displayName & totalXpEarned only, zero PII).
-    // Client writes are strictly FORBIDDEN — updated only by the Cloudflare Worker.
+    // Validation Blueprint: LeaderboardEntry (ONLY displayName & totalXpEarned — zero email/PII)
+    function isValidLeaderboard(data, userId) {
+      return data.keys().hasAll(['ownerId', 'displayName', 'totalXpEarned', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'displayName', 'totalXpEarned', 'updatedAt'])
+        && data.ownerId is string
+        && data.ownerId == userId
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 60
+        && data.totalXpEarned is int
+        && data.totalXpEarned >= 0
+        && data.totalXpEarned <= 100000000
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: XpEvent (immutable unique record per action per Asia/Dhaka day)
+    function isValidXpEvent(data, userId, eventId) {
+      return data.keys().hasAll(['ownerId', 'actionType', 'actionKey', 'dhakaDate', 'xpAmount', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'actionType', 'actionKey', 'dhakaDate', 'xpAmount', 'createdAt'])
+        && data.ownerId is string
+        && data.ownerId == userId
+        && data.actionType is string
+        && data.actionType in ['checkin', 'planner', 'exercise', 'challenge']
+        && isValidActionKey(data.actionKey)
+        && data.dhakaDate is string
+        && data.dhakaDate.size() == 10
+        && data.dhakaDate == dhakaDateNow()
+        && data.xpAmount is int
+        && data.createdAt is timestamp
+        && data.createdAt == request.time
+        && (
+          (data.actionType == 'checkin'
+            && data.actionKey in ['morning', 'noon', 'afternoon', 'night']
+            && data.xpAmount == 50
+            && eventId == 'checkin_' + data.dhakaDate + '_' + data.actionKey)
+          ||
+          (data.actionType == 'planner'
+            && data.xpAmount == 25
+            && eventId == 'planner_' + data.dhakaDate + '_' + data.actionKey)
+          ||
+          (data.actionType == 'exercise'
+            && data.actionKey == 'daily'
+            && data.xpAmount == 50
+            && eventId == 'exercise_' + data.dhakaDate + '_daily')
+          ||
+          (data.actionType == 'challenge'
+            && data.actionKey == 'daily'
+            && data.xpAmount == 50
+            && eventId == 'challenge_' + data.dhakaDate + '_daily')
+        );
+    }
+
+    // Validation Blueprint: XpDayCounter (daily limits per Asia/Dhaka day)
+    function isValidXpDay(data, userId, dateKey) {
+      return data.keys().hasAll([
+          'ownerId',
+          'dhakaDate',
+          'checkInCount',
+          'plannerCount',
+          'exerciseCount',
+          'challengeCount',
+          'lastEventId',
+          'lastXpDelta',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'dhakaDate',
+          'checkInCount',
+          'plannerCount',
+          'exerciseCount',
+          'challengeCount',
+          'lastEventId',
+          'lastXpDelta',
+          'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == userId
+        && data.dhakaDate is string
+        && data.dhakaDate == dateKey
+        && data.dhakaDate == dhakaDateNow()
+        && data.checkInCount is int && data.checkInCount >= 0 && data.checkInCount <= 4
+        && data.plannerCount is int && data.plannerCount >= 0 && data.plannerCount <= 10
+        && data.exerciseCount is int && data.exerciseCount >= 0 && data.exerciseCount <= 1
+        && data.challengeCount is int && data.challengeCount >= 0 && data.challengeCount <= 1
+        && isValidId(data.lastEventId)
+        && data.lastXpDelta is int
+        && data.lastXpDelta in [25, 50]
+        && data.updatedAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    // Helper: verifies the exact single counter increment matches the newly created XpEvent
+    function validDayStepFromCreate(afterData, evData) {
+      return (evData.actionType == 'checkin'
+          && afterData.checkInCount == 1
+          && afterData.plannerCount == 0
+          && afterData.exerciseCount == 0
+          && afterData.challengeCount == 0
+          && afterData.lastXpDelta == 50)
+        || (evData.actionType == 'planner'
+          && afterData.checkInCount == 0
+          && afterData.plannerCount == 1
+          && afterData.exerciseCount == 0
+          && afterData.challengeCount == 0
+          && afterData.lastXpDelta == 25)
+        || (evData.actionType == 'exercise'
+          && afterData.checkInCount == 0
+          && afterData.plannerCount == 0
+          && afterData.exerciseCount == 1
+          && afterData.challengeCount == 0
+          && afterData.lastXpDelta == 50)
+        || (evData.actionType == 'challenge'
+          && afterData.checkInCount == 0
+          && afterData.plannerCount == 0
+          && afterData.exerciseCount == 0
+          && afterData.challengeCount == 1
+          && afterData.lastXpDelta == 50);
+    }
+
+    function validDayStepFromUpdate(beforeData, afterData, evData) {
+      return (evData.actionType == 'checkin'
+          && afterData.checkInCount == beforeData.checkInCount + 1
+          && afterData.plannerCount == beforeData.plannerCount
+          && afterData.exerciseCount == beforeData.exerciseCount
+          && afterData.challengeCount == beforeData.challengeCount
+          && afterData.lastXpDelta == 50)
+        || (evData.actionType == 'planner'
+          && afterData.checkInCount == beforeData.checkInCount
+          && afterData.plannerCount == beforeData.plannerCount + 1
+          && afterData.exerciseCount == beforeData.exerciseCount
+          && afterData.challengeCount == beforeData.challengeCount
+          && afterData.lastXpDelta == 25)
+        || (evData.actionType == 'exercise'
+          && afterData.checkInCount == beforeData.checkInCount
+          && afterData.plannerCount == beforeData.plannerCount
+          && afterData.exerciseCount == beforeData.exerciseCount + 1
+          && afterData.challengeCount == beforeData.challengeCount
+          && afterData.lastXpDelta == 50)
+        || (evData.actionType == 'challenge'
+          && afterData.checkInCount == beforeData.checkInCount
+          && afterData.plannerCount == beforeData.plannerCount
+          && afterData.exerciseCount == beforeData.exerciseCount
+          && afterData.challengeCount == beforeData.challengeCount + 1
+          && afterData.lastXpDelta == 50);
+    }
+
+    // 1. Signed-in-only Leaderboard (name + XP hundredths ONLY, never email/PII)
     match /leaderboard/{userId} {
       allow get: if isSignedIn() && isValidId(userId);
-      allow list: if isSignedIn() && resource.data.totalXpEarned is int && resource.data.totalXpEarned >= 0;
-      allow create, update, delete: if false;
+      allow list: if isSignedIn()
+        && resource.data.totalXpEarned is int
+        && resource.data.totalXpEarned >= 0;
+
+      // New cloud accounts always start strictly at 0 XP (guest XP is never imported)
+      allow create: if isOwner(userId)
+        && isVerifiedUser()
+        && isValidId(userId)
+        && isValidLeaderboard(incoming(), userId)
+        && incoming().totalXpEarned == 0
+        && incoming().updatedAt == request.time;
+
+      // Action-based update: either edit displayName ONLY, or atomic XP award matching xpDays in same batch
+      allow update: if isOwner(userId)
+        && isVerifiedUser()
+        && isValidId(userId)
+        && isValidLeaderboard(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().updatedAt == request.time
+        && (
+          // Action A: Edit display name only
+          (
+            incoming().totalXpEarned == existing().totalXpEarned
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])
+          )
+          ||
+          // Action B: Atomic XP award paired with xpDays + xpEvents in the same batch
+          (
+            incoming().displayName == existing().displayName
+            && incoming().diff(existing()).affectedKeys().hasOnly(['totalXpEarned', 'updatedAt'])
+            && existsAfter(/databases/$(database)/documents/users/$(userId)/xpDays/$(dhakaDateNow()))
+            && getAfter(/databases/$(database)/documents/users/$(userId)/xpDays/$(dhakaDateNow())).data.updatedAt == request.time
+            && getAfter(/databases/$(database)/documents/users/$(userId)/xpDays/$(dhakaDateNow())).data.lastXpDelta in [25, 50]
+            && incoming().totalXpEarned == existing().totalXpEarned + getAfter(/databases/$(database)/documents/users/$(userId)/xpDays/$(dhakaDateNow())).data.lastXpDelta
+          )
+        );
+
+      // Owner can delete their leaderboard doc during account deletion
+      allow delete: if isOwner(userId) && isValidId(userId);
+    }
+
+    // 2. Owner-only daily XP counter keyed by Asia/Dhaka YYYY-MM-DD date
+    match /users/{userId}/xpDays/{dateKey} {
+      allow get: if isOwner(userId) && isValidId(userId) && isValidId(dateKey);
+      allow list: if isOwner(userId) && isValidId(userId) && resource.data.ownerId == userId;
+
+      allow create: if isOwner(userId)
+        && isVerifiedUser()
+        && isValidId(userId)
+        && isValidId(dateKey)
+        && isValidXpDay(incoming(), userId, dateKey)
+        && !exists(/databases/$(database)/documents/users/$(userId)/xpEvents/$(incoming().lastEventId))
+        && existsAfter(/databases/$(database)/documents/users/$(userId)/xpEvents/$(incoming().lastEventId))
+        && exists(/databases/$(database)/documents/leaderboard/$(userId))
+        && existsAfter(/databases/$(database)/documents/leaderboard/$(userId))
+        && getAfter(/databases/$(database)/documents/users/$(userId)/xpEvents/$(incoming().lastEventId)).data.createdAt == request.time
+        && validDayStepFromCreate(
+          incoming(),
+          getAfter(/databases/$(database)/documents/users/$(userId)/xpEvents/$(incoming().lastEventId)).data
+        )
+        && getAfter(/databases/$(database)/documents/leaderboard/$(userId)).data.updatedAt == request.time
+        && getAfter(/databases/$(database)/documents/leaderboard/$(userId)).data.totalXpEarned
+          == get(/databases/$(database)/documents/leaderboard/$(userId)).data.totalXpEarned + incoming().lastXpDelta;
+
+      allow update: if isOwner(userId)
+        && isVerifiedUser()
+        && isValidId(userId)
+        && isValidId(dateKey)
+        && isValidXpDay(incoming(), userId, dateKey)
+        && incoming().ownerId == existing().ownerId
+        && incoming().dhakaDate == existing().dhakaDate
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'checkInCount',
+          'plannerCount',
+          'exerciseCount',
+          'challengeCount',
+          'lastEventId',
+          'lastXpDelta',
+          'updatedAt'
+        ])
+        && !exists(/databases/$(database)/documents/users/$(userId)/xpEvents/$(incoming().lastEventId))
+        && existsAfter(/databases/$(database)/documents/users/$(userId)/xpEvents/$(incoming().lastEventId))
+        && exists(/databases/$(database)/documents/leaderboard/$(userId))
+        && existsAfter(/databases/$(database)/documents/leaderboard/$(userId))
+        && getAfter(/databases/$(database)/documents/users/$(userId)/xpEvents/$(incoming().lastEventId)).data.createdAt == request.time
+        && validDayStepFromUpdate(
+          existing(),
+          incoming(),
+          getAfter(/databases/$(database)/documents/users/$(userId)/xpEvents/$(incoming().lastEventId)).data
+        )
+        && getAfter(/databases/$(database)/documents/leaderboard/$(userId)).data.updatedAt == request.time
+        && getAfter(/databases/$(database)/documents/leaderboard/$(userId)).data.totalXpEarned
+          == get(/databases/$(database)/documents/leaderboard/$(userId)).data.totalXpEarned + incoming().lastXpDelta;
+
+      // Deletable ONLY when the leaderboard document is also deleted (prevents XP farming/replay)
+      allow delete: if isOwner(userId)
+        && isValidId(userId)
+        && isValidId(dateKey)
+        && !existsAfter(/databases/$(database)/documents/leaderboard/$(userId));
+    }
+
+    // 3. Immutable unique XP action records (one per action per Asia/Dhaka day; no edits ever)
+    match /users/{userId}/xpEvents/{eventId} {
+      allow get: if isOwner(userId) && isValidId(userId) && isValidId(eventId);
+      allow list: if isOwner(userId) && isValidId(userId) && resource.data.ownerId == userId;
+
+      allow create: if isOwner(userId)
+        && isVerifiedUser()
+        && isValidId(userId)
+        && isValidId(eventId)
+        && isValidXpEvent(incoming(), userId, eventId)
+        && existsAfter(/databases/$(database)/documents/users/$(userId)/xpDays/$(incoming().dhakaDate))
+        && getAfter(/databases/$(database)/documents/users/$(userId)/xpDays/$(incoming().dhakaDate)).data.lastEventId == eventId
+        && getAfter(/databases/$(database)/documents/users/$(userId)/xpDays/$(incoming().dhakaDate)).data.updatedAt == request.time;
+
+      // Strictly immutable — never editable
+      allow update: if false;
+
+      // Deletable ONLY when the leaderboard document is also deleted (prevents duplicate-action replay)
+      allow delete: if isOwner(userId)
+        && isValidId(userId)
+        && isValidId(eventId)
+        && !existsAfter(/databases/$(database)/documents/leaderboard/$(userId));
     }
   }
 }

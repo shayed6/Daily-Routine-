@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
-import { UI_COPY, getCategoryLabel, tx } from '../../data/translations';
+import { UI_COPY, getCategoryLabel, getTodayISO, tx } from '../../data/translations';
 import { AppState, JournalNote } from '../../types/app';
+import { buildLastNDaysSeries, computeTodayCompletionPct } from '../../utils/stats';
 import { BottomSheet } from '../ui/BottomSheet';
 
 interface GrowthCenterScreenProps {
@@ -10,28 +11,53 @@ interface GrowthCenterScreenProps {
   onDeleteNote: (id: string) => void;
 }
 
-const PILLARS = [
-  { id: 'discipline', value: 84, color: 'bg-[#123B70]' },
-  { id: 'health', value: 76, color: 'bg-[#18A66A]' },
-  { id: 'focus', value: 71, color: 'bg-[#2468C9]' },
-  { id: 'learning', value: 62, color: 'bg-[#0D9488]' },
-  { id: 'finance', value: 68, color: 'bg-[#D97706]' },
-] as const;
-
-// 4 weeks x 7 days consistency matrix
-const HEATMAP_VALUES = [
-  1, 2, 3, 2, 3, 1, 2,
-  2, 3, 3, 3, 2, 2, 1,
-  3, 2, 3, 2, 3, 3, 2,
-  3, 3, 2, 3, 3, 3, 2,
-];
-
 export function GrowthCenterScreen({ state, onAddNote, onDeleteNote }: GrowthCenterScreenProps) {
   const lang = state.settings.language;
+  const todayISO = getTodayISO();
   const [sheetOpen, setSheetOpen] = useState(false);
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
   const [pillar, setPillar] = useState<JournalNote['pillar']>('discipline');
+
+  // Compute all 5 growth pillars strictly from real user records
+  const categoryPct = (cat: string) => {
+    const items = state.plannerItems.filter((i) => i.category === cat);
+    if (items.length === 0) return 0;
+    return Math.round((items.filter((i) => i.completed).length / items.length) * 100);
+  };
+
+  const checkInPct =
+    state.checkIns.length > 0
+      ? Math.round((state.checkIns.filter((c) => c.completed).length / state.checkIns.length) * 100)
+      : 0;
+  const totalWorkoutMinutes = state.workouts.reduce((sum, w) => sum + w.durationMinutes, 0);
+  const healthPlannerPct = categoryPct('health');
+  const workoutPct = Math.min(100, Math.round((totalWorkoutMinutes / 150) * 100));
+  const healthPct =
+    state.plannerItems.some((i) => i.category === 'health') && state.workouts.length > 0
+      ? Math.round((healthPlannerPct + workoutPct) / 2)
+      : state.workouts.length > 0
+        ? workoutPct
+        : healthPlannerPct;
+
+  const pillars = [
+    { id: 'discipline', value: checkInPct, color: 'bg-[#123B70]' },
+    { id: 'health', value: healthPct, color: 'bg-[#18A66A]' },
+    { id: 'focus', value: categoryPct('work'), color: 'bg-[#2468C9]' },
+    { id: 'learning', value: categoryPct('learning'), color: 'bg-[#0D9488]' },
+    { id: 'finance', value: categoryPct('finance'), color: 'bg-[#D97706]' },
+  ] as const;
+
+  // Real 28-day consistency heatmap derived from dailyHistory + today live
+  const todayHabitsPct = computeTodayCompletionPct(state.plannerItems, state.checkIns, todayISO);
+  const heatmapDays = buildLastNDaysSeries(state.dailyHistory, 28, todayISO, {
+    xp: state.profile.todayXpEarned,
+    habits: todayHabitsPct,
+  }).map((day) => {
+    const score = day.habits;
+    const level = score >= 80 ? 3 : score >= 40 ? 2 : score > 0 || day.xp > 0 ? 1 : 0;
+    return { dateISO: day.dateISO, level, score };
+  });
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -55,7 +81,7 @@ export function GrowthCenterScreen({ state, onAddNote, onDeleteNote }: GrowthCen
             {tx(UI_COPY.growth.pillars, lang)}
           </h3>
           <div className="space-y-4">
-            {PILLARS.map((p) => (
+            {pillars.map((p) => (
               <div key={p.id}>
                 <div className="flex items-center justify-between text-sm mb-1.5">
                   <span className="font-semibold text-[#172B4D]">
@@ -67,7 +93,7 @@ export function GrowthCenterScreen({ state, onAddNote, onDeleteNote }: GrowthCen
                 </div>
                 <div className="h-2.5 rounded-full bg-[#EEF2F7] overflow-hidden">
                   <div
-                    className={`h-full rounded-full ${p.color}`}
+                    className={`h-full rounded-full ${p.color} transition-[width] duration-300`}
                     style={{ width: `${p.value}%` }}
                   />
                 </div>
@@ -87,17 +113,20 @@ export function GrowthCenterScreen({ state, onAddNote, onDeleteNote }: GrowthCen
             </span>
           </div>
           <div className="grid grid-cols-7 gap-2">
-            {HEATMAP_VALUES.map((level, idx) => (
+            {heatmapDays.map((day) => (
               <div
-                key={idx}
+                key={day.dateISO}
+                title={`${day.dateISO}: ${day.score}%`}
                 className={`aspect-square rounded-lg transition-colors ${
-                  level === 3
+                  day.level === 3
                     ? 'bg-[#18A66A]'
-                    : level === 2
+                    : day.level === 2
                       ? 'bg-[#18A66A]/45'
-                      : 'bg-[#E6EDF5]'
+                      : day.level === 1
+                        ? 'bg-[#18A66A]/20'
+                        : 'bg-[#E6EDF5]'
                 }`}
-                aria-label={`Day ${idx + 1}: level ${level}`}
+                aria-label={`${day.dateISO}: ${day.score}%`}
               />
             ))}
           </div>
@@ -125,27 +154,35 @@ export function GrowthCenterScreen({ state, onAddNote, onDeleteNote }: GrowthCen
           </button>
         </div>
 
-        <div className="divide-y divide-[#EEF2F7]">
-          {state.journalNotes.map((note) => (
-            <article key={note.id} className="p-5 flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <div className="text-xs text-[#718096] tabular-nums">
-                  {getCategoryLabel(note.pillar, lang)} · {note.date}
+        {state.journalNotes.length === 0 ? (
+          <div className="py-10 px-6 text-center text-sm text-[#718096]">
+            {lang === 'bn'
+              ? 'এখনো কোনো রিফ্লেকশন নোট নেই। আপনার প্রথম চিন্তা লিখে রাখুন!'
+              : 'No reflection notes yet. Write your first note today!'}
+          </div>
+        ) : (
+          <div className="divide-y divide-[#EEF2F7]">
+            {state.journalNotes.map((note) => (
+              <article key={note.id} className="p-5 flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-xs text-[#718096] tabular-nums">
+                    {getCategoryLabel(note.pillar, lang)} · {note.date}
+                  </div>
+                  <h4 className="mt-1 text-[15px] font-bold text-[#172B4D]">{note.title}</h4>
+                  <p className="mt-1 text-sm text-[#4A5568] leading-relaxed">{note.content}</p>
                 </div>
-                <h4 className="mt-1 text-[15px] font-bold text-[#172B4D]">{note.title}</h4>
-                <p className="mt-1 text-sm text-[#4A5568] leading-relaxed">{note.content}</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => onDeleteNote(note.id)}
-                aria-label={tx(UI_COPY.planner.delete, lang)}
-                className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-xl text-[#94A3B8] hover:text-[#DC2626] cursor-pointer shrink-0"
-              >
-                <Trash2 className="w-4 h-4" strokeWidth={1.9} />
-              </button>
-            </article>
-          ))}
-        </div>
+                <button
+                  type="button"
+                  onClick={() => onDeleteNote(note.id)}
+                  aria-label={tx(UI_COPY.planner.delete, lang)}
+                  className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-xl text-[#94A3B8] hover:text-[#DC2626] cursor-pointer shrink-0"
+                >
+                  <Trash2 className="w-4 h-4" strokeWidth={1.9} />
+                </button>
+              </article>
+            ))}
+          </div>
+        )}
       </section>
 
       <BottomSheet

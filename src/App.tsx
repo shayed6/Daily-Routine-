@@ -3,45 +3,36 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useCallback, useEffect, useState } from 'react';
-import { User as FirebaseUser, onAuthStateChanged } from 'firebase/auth';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { AuthModal } from './components/auth/AuthModal';
 import { AppShell } from './components/layout/AppShell';
 import { EventsScreen } from './components/screens/EventsScreen';
 import { ExerciseScreen } from './components/screens/ExerciseScreen';
 import { ExpenseScreen } from './components/screens/ExpenseScreen';
-import { GardenScreen } from './components/screens/GardenScreen';
 import { GrowthCenterScreen } from './components/screens/GrowthCenterScreen';
 import { HomeScreen } from './components/screens/HomeScreen';
+import { LeaderboardScreen } from './components/screens/LeaderboardScreen';
 import {
   NotificationsScreen,
   SettingsScreen,
 } from './components/screens/NotificationsSettingsScreen';
 import { PlannerScreen } from './components/screens/PlannerScreen';
+import { PrivacyPolicyScreen } from './components/screens/PrivacyPolicyScreen';
 import { ProfileScreen } from './components/screens/ProfileScreen';
 import { UI_COPY, tx } from './data/translations';
-import { useAppState } from './hooks/useAppState';
-import {
-  auth,
-  pullProgressFromCloud,
-  signInWithEmail,
-  signInWithGooglePopup,
-  signOutAccount,
-  signUpWithEmail,
-  testFirestoreConnection,
-} from './lib/firebase';
-import { WalletActionPayload, isWalletApiConfigured, sendWalletAction } from './lib/walletApi';
-import { CheckInSlotId, MainTab, SubView, WorkoutEntry, formatUnits } from './types/app';
+import { CloudXpCallback, useAppState } from './hooks/useAppState';
+import { useAuth } from './hooks/useAuth';
+import { LEVEL_XP_STEP_HUNDREDTHS, MainTab, SubView } from './types/app';
+
+function isPrivacyPath(): boolean {
+  return window.location.pathname.replace(/\/+$/, '') === '/privacy';
+}
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<MainTab>('home');
-  const [subView, setSubView] = useState<SubView>(null);
+  const [subView, setSubView] = useState<SubView>(() => (isPrivacyPath() ? 'privacy' : null));
   const [toastMessage, setToastMessage] = useState<string | null>(null);
-
-  // Optional Firebase Auth state (app works 100% without login)
-  const [authUser, setAuthUser] = useState<FirebaseUser | null>(null);
-  const [authLoading, setAuthLoading] = useState(false);
-  const [cloudSyncing, setCloudSyncing] = useState(false);
-  const [authError, setAuthError] = useState<string | null>(null);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -54,241 +45,106 @@ export default function App() {
   }, [toastMessage]);
 
   useEffect(() => {
-    testFirestoreConnection();
-    const unsubscribe = onAuthStateChanged(auth, (user) => {
-      setAuthUser(user);
-    });
-    return unsubscribe;
+    const handlePopState = () => {
+      if (isPrivacyPath()) {
+        setSubView('privacy');
+      } else {
+        setSubView((prev) => (prev === 'privacy' ? null : prev));
+      }
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
-  const app = useAppState(showToast);
+  const cloudAwardRef = useRef<CloudXpCallback>(() => {});
+  const dispatchCloudXp = useCallback<CloudXpCallback>((actionType, actionKey) => {
+    cloudAwardRef.current(actionType, actionKey);
+  }, []);
+
+  const app = useAppState(showToast, dispatchCloudXp);
   const { state } = app;
   const lang = state.settings.language;
+
+  const authState = useAuth(lang, showToast);
+  useEffect(() => {
+    cloudAwardRef.current = (actionType, actionKey) => {
+      void authState.awardCloudXp(actionType, actionKey);
+    };
+  }, [authState.awardCloudXp]);
+
   const unreadCount = state.notifications.filter((n) => !n.read).length;
+
+  const useCloudStats = Boolean(
+    authState.user && authState.isEmailVerified && authState.cloudProfile
+  );
+  const displayUserName = authState.user
+    ? authState.cloudProfile?.displayName ||
+      authState.user.displayName ||
+      tx(UI_COPY.profile.defaultUser, lang)
+    : state.profile.name.trim() || tx(UI_COPY.profile.defaultUser, lang);
+  const displayTotalXp = useCloudStats
+    ? authState.cloudProfile!.totalXpEarned
+    : undefined;
+  const displayLevel = useCloudStats
+    ? Math.floor(authState.cloudProfile!.totalXpEarned / LEVEL_XP_STEP_HUNDREDTHS) + 1
+    : state.profile.level;
 
   const pageTitle = tx(UI_COPY.tabs[activeTab], lang);
 
   const handleOpenSubView = useCallback((view: SubView) => {
+    if (view === 'privacy') {
+      if (!isPrivacyPath()) {
+        window.history.pushState({ view: 'privacy' }, '', '/privacy');
+      }
+    } else if (isPrivacyPath()) {
+      window.history.pushState({ view }, '', '/');
+    }
     setSubView(view);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
+  const handleBackFromPrivacy = useCallback(() => {
+    if (isPrivacyPath()) {
+      window.history.pushState({ view: 'settings' }, '', '/');
+    }
+    setSubView('settings');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
   const handleSelectTab = useCallback((tab: MainTab) => {
+    if (isPrivacyPath()) {
+      window.history.pushState({ tab }, '', '/');
+    }
     setActiveTab(tab);
     setSubView(null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
-  const handleGoogleSignIn = useCallback(async () => {
-    setAuthError(null);
-    setAuthLoading(true);
-    try {
-      const cred = await signInWithGooglePopup();
-      showToast(lang === 'bn' ? 'Google লগইন সম্পন্ন!' : 'Signed in with Google');
-      // Pull existing synced progress if available
-      const cloud = await pullProgressFromCloud(cred.user.uid);
-      if (cloud) {
-        app.applyCloudSync(cloud);
-      }
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Login failed';
-      setAuthError(msg);
-    } finally {
-      setAuthLoading(false);
-    }
-  }, [app, lang, showToast]);
-
-  const handleEmailSignIn = useCallback(
-    async (email: string, password: string, mode: 'signin' | 'signup') => {
-      setAuthError(null);
-      setAuthLoading(true);
-      try {
-        const cred =
-          mode === 'signin'
-            ? await signInWithEmail(email, password)
-            : await signUpWithEmail(email, password);
-        showToast(lang === 'bn' ? 'অ্যাকাউন্টে লগইন সম্পন্ন!' : 'Signed in successfully');
-        const cloud = await pullProgressFromCloud(cred.user.uid);
-        if (cloud) {
-          app.applyCloudSync(cloud);
-        }
-      } catch (err) {
-        const raw = err instanceof Error ? err.message : 'Authentication failed';
-        if (raw.includes('auth/operation-not-allowed')) {
-          setAuthError(
-            lang === 'bn'
-              ? 'Email/Password লগইন চালু করতে Firebase Console > Authentication > Sign-in method থেকে এটি Enable করুন।'
-              : 'Enable Email/Password sign-in in Firebase Console > Authentication > Sign-in method to use email login.'
-          );
-        } else {
-          setAuthError(raw);
-        }
-      } finally {
-        setAuthLoading(false);
-      }
-    },
-    [app, lang, showToast]
-  );
-
-  const handleSignOut = useCallback(async () => {
-    await signOutAccount();
-    setAuthError(null);
-    showToast(lang === 'bn' ? 'লগআউট সম্পন্ন — অফলাইনে ব্যবহার চালু।' : 'Signed out — continuing locally.');
-  }, [lang, showToast]);
-
-  const dispatchWalletAction = useCallback(
-    async (
-      payload: WalletActionPayload,
-      localFallback: () => void,
-      successLabel?: string
-    ) => {
-      if (!authUser) {
-        // Guest mode: stays local in localStorage (never cashable)
-        localFallback();
-        return;
-      }
-      if (!isWalletApiConfigured()) {
-        showToast(
-          lang === 'bn'
-            ? 'সার্ভার ওয়ালেট এখনো সংযুক্ত নয় (VITE_WALLET_API_URL সেট করুন)।'
-            : 'Server wallet Worker is not configured yet (set VITE_WALLET_API_URL).'
-        );
-        return;
-      }
-      setCloudSyncing(true);
-      setAuthError(null);
-      try {
-        const res = await sendWalletAction(payload);
-        app.applyCloudSync(res.wallet);
-        if (successLabel) {
-          showToast(successLabel);
-        } else if (res.coinsDelta > 0) {
-          showToast(
-            lang === 'bn'
-              ? `পানি দেওয়া হয়েছে! +${formatUnits(res.coinsDelta)} কয়েন`
-              : `Watered! +${formatUnits(res.coinsDelta)} coins`
-          );
-        } else if (res.xpDelta > 0) {
-          showToast(
-            lang === 'bn'
-              ? `সার্ভার যাচাইকৃত: +${formatUnits(res.xpDelta)} XP`
-              : `Verified: +${formatUnits(res.xpDelta)} XP`
-          );
-        }
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Action rejected';
-        showToast(msg.replace(/_/g, ' '));
-      } finally {
-        setCloudSyncing(false);
-      }
-    },
-    [app, authUser, lang, showToast]
-  );
-
-  const handlePullCloud = useCallback(async () => {
-    if (!authUser) return;
-    setCloudSyncing(true);
-    setAuthError(null);
-    try {
-      const cloud = await pullProgressFromCloud(authUser.uid);
-      if (cloud) {
-        app.applyCloudSync(cloud);
-        showToast(lang === 'bn' ? 'সার্ভার থেকে ওয়ালেট লোড হয়েছে!' : 'Wallet loaded from server!');
-      } else {
-        showToast(lang === 'bn' ? 'এখনো কোনো সার্ভার রেকর্ড নেই।' : 'No server wallet record yet.');
-      }
-    } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Load failed');
-    } finally {
-      setCloudSyncing(false);
-    }
-  }, [app, authUser, lang, showToast]);
-
-  const handleCheckIn = useCallback(
-    (slotId: CheckInSlotId) => {
-      void dispatchWalletAction(
-        { action: 'checkin', slotId },
-        () => app.toggleCheckIn(slotId)
-      );
-    },
-    [app, dispatchWalletAction]
-  );
-
-  const handleTogglePlanner = useCallback(
-    (itemId: string) => {
-      void dispatchWalletAction(
-        { action: 'planner_complete', itemId },
-        () => app.togglePlannerItem(itemId)
-      );
-    },
-    [app, dispatchWalletAction]
-  );
-
-  const handleAddWorkout = useCallback(
-    (entry: Omit<WorkoutEntry, 'id'>) => {
-      const entryId = `w-${Date.now()}`;
-      void dispatchWalletAction(
-        { action: 'exercise', entryId },
-        () => app.addWorkout(entry)
-      );
-    },
-    [app, dispatchWalletAction]
-  );
-
-  const handleLogChallenge = useCallback(
-    (eventId: string) => {
-      void dispatchWalletAction(
-        { action: 'challenge', challengeId: eventId },
-        () => app.logEventProgress(eventId)
-      );
-    },
-    [app, dispatchWalletAction]
-  );
-
-  const handleBuyLand = useCallback(
-    (plotId: string) => {
-      void dispatchWalletAction(
-        { action: 'buy_land', plotId },
-        () => app.buyLandPlot(plotId),
-        lang === 'bn' ? 'নতুন জমি কেনা হয়েছে!' : 'Land plot purchased!'
-      );
-    },
-    [app, dispatchWalletAction, lang]
-  );
-
-  const handlePlantTree = useCallback(
-    (plotId: string, speciesId: string) => {
-      void dispatchWalletAction(
-        { action: 'plant_tree', plotId, speciesId },
-        () => app.plantTreeOnPlot(plotId, speciesId),
-        lang === 'bn' ? 'গাছ লাগানো হয়েছে!' : 'Tree planted!'
-      );
-    },
-    [app, dispatchWalletAction, lang]
-  );
-
-  const handleWaterPlot = useCallback(
-    (plotId: string) => {
-      void dispatchWalletAction(
-        { action: 'water_tree', plotId },
-        () => app.waterPlot(plotId)
-      );
-    },
-    [app, dispatchWalletAction]
-  );
-
-  const handleCollectTree = useCallback(
-    (plotId: string) => {
-      void dispatchWalletAction(
-        { action: 'collect_tree', plotId },
-        () => app.collectGrownTree(plotId),
-        lang === 'bn' ? 'গাছ সংগ্রহে রাখা হয়েছে!' : 'Moved tree to collection!'
-      );
-    },
-    [app, dispatchWalletAction, lang]
-  );
+  // Standalone Privacy Policy route at /privacy
+  if (subView === 'privacy') {
+    return (
+      <PrivacyPolicyScreen
+        lang={lang}
+        onToggleLanguage={app.toggleLanguage}
+        onBack={handleBackFromPrivacy}
+      />
+    );
+  }
 
   const renderScreen = () => {
+    if (subView === 'leaderboard') {
+      return (
+        <LeaderboardScreen
+          lang={lang}
+          user={authState.user}
+          cloudProfile={authState.cloudProfile}
+          isEmailVerified={authState.isEmailVerified}
+          onOpenAuthModal={() => setAuthModalOpen(true)}
+          onCheckVerification={authState.checkVerificationStatus}
+          onResendVerification={authState.resendVerification}
+        />
+      );
+    }
     if (subView === 'expenses') {
       return (
         <ExpenseScreen
@@ -302,23 +158,8 @@ export default function App() {
       return (
         <ExerciseScreen
           state={state}
-          onAddWorkout={handleAddWorkout}
+          onAddWorkout={app.addWorkout}
           onDeleteWorkout={app.deleteWorkout}
-        />
-      );
-    }
-    if (subView === 'garden') {
-      return (
-        <GardenScreen
-          state={state}
-          authUser={authUser}
-          authLoading={authLoading}
-          onGoogleSignIn={handleGoogleSignIn}
-          onSelectPlot={app.selectPlot}
-          onBuyLand={handleBuyLand}
-          onPlantTree={handlePlantTree}
-          onWaterPlot={handleWaterPlot}
-          onCollectTree={handleCollectTree}
         />
       );
     }
@@ -350,7 +191,8 @@ export default function App() {
           onUpdateDailyXpGoal={app.updateDailyXpGoal}
           onAddCustomCategory={app.addCustomCategory}
           onDeleteCustomCategory={app.deleteCustomCategory}
-          onResetDemoData={app.resetDemoData}
+          onResetAllData={app.resetAllData}
+          onOpenPrivacy={() => handleOpenSubView('privacy')}
         />
       );
     }
@@ -361,11 +203,10 @@ export default function App() {
           <HomeScreen
             state={state}
             unreadCount={unreadCount}
+            displayTotalXpEarned={displayTotalXp}
             onToggleLanguage={app.toggleLanguage}
-            onToggleCheckIn={handleCheckIn}
-            onTogglePlannerItem={handleTogglePlanner}
-            onWaterPlot={handleWaterPlot}
-            onCollectTree={handleCollectTree}
+            onToggleCheckIn={app.toggleCheckIn}
+            onTogglePlannerItem={app.togglePlannerItem}
             onNavigateTab={handleSelectTab}
             onOpenSubView={handleOpenSubView}
           />
@@ -374,7 +215,7 @@ export default function App() {
         return (
           <PlannerScreen
             state={state}
-            onToggleItem={handleTogglePlanner}
+            onToggleItem={app.togglePlannerItem}
             onSaveItem={app.savePlannerItem}
             onDeleteItem={app.deletePlannerItem}
           />
@@ -384,7 +225,7 @@ export default function App() {
           <EventsScreen
             state={state}
             onToggleJoin={app.toggleJoinEvent}
-            onLogProgress={handleLogChallenge}
+            onLogProgress={app.logEventProgress}
             onClaimReward={app.claimEventReward}
           />
         );
@@ -392,39 +233,56 @@ export default function App() {
         return (
           <ProfileScreen
             state={state}
-            authUser={authUser}
-            authLoading={authLoading}
-            cloudSyncing={cloudSyncing}
-            authError={authError}
-            onGoogleSignIn={handleGoogleSignIn}
-            onEmailSignIn={handleEmailSignIn}
-            onSignOut={handleSignOut}
-            onPullCloud={handlePullCloud}
             onOpenSubView={handleOpenSubView}
-            onSyncNow={app.syncBackupTimestamp}
-            onExportBackup={app.exportBackupJSON}
-            onImportBackup={app.importBackupJSON}
+            user={authState.user}
+            cloudProfile={authState.cloudProfile}
+            isEmailVerified={authState.isEmailVerified}
+            needsPasswordForReauth={authState.needsPasswordForReauth}
+            onOpenAuthModal={() => setAuthModalOpen(true)}
+            onEditDisplayName={authState.editDisplayName}
+            onLogout={authState.logout}
+            onDeleteAccount={authState.deleteAccount}
+            onCheckVerification={authState.checkVerificationStatus}
+            onResendVerification={authState.resendVerification}
+            onNotify={showToast}
           />
         );
     }
   };
 
   return (
-    <AppShell
-      activeTab={activeTab}
-      subView={subView}
-      lang={lang}
-      unreadCount={unreadCount}
-      userName={authUser?.displayName || state.profile.name}
-      userLevel={state.profile.level}
-      pageTitle={pageTitle}
-      onSelectTab={handleSelectTab}
-      onSelectSubView={handleOpenSubView}
-      onBackFromSubView={() => setSubView(null)}
-      onToggleLanguage={app.toggleLanguage}
-      toastMessage={toastMessage}
-    >
-      {renderScreen()}
-    </AppShell>
+    <>
+      <AppShell
+        activeTab={activeTab}
+        subView={subView}
+        lang={lang}
+        unreadCount={unreadCount}
+        userName={displayUserName}
+        userLevel={displayLevel}
+        pageTitle={pageTitle}
+        onSelectTab={handleSelectTab}
+        onSelectSubView={handleOpenSubView}
+        onBackFromSubView={() => setSubView(null)}
+        onToggleLanguage={app.toggleLanguage}
+        toastMessage={toastMessage}
+      >
+        {renderScreen()}
+      </AppShell>
+
+      <AuthModal
+        open={authModalOpen}
+        lang={lang}
+        onClose={() => setAuthModalOpen(false)}
+        onGoogleSignIn={authState.signInGoogle}
+        onEmailSignIn={authState.signInEmailPassword}
+        onEmailSignUp={authState.signUpEmailPassword}
+        onForgotPassword={authState.sendResetEmail}
+        onSuccess={(mode) => {
+          if (mode === 'login') {
+            showToast(lang === 'bn' ? 'সফলভাবে লগইন হয়েছে' : 'Signed in successfully');
+          }
+        }}
+      />
+    </>
   );
 }

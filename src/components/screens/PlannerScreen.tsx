@@ -4,10 +4,12 @@ import {
   Calendar as CalendarIcon,
   CalendarCheck,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clock,
+  Download,
   Lock,
   Pencil,
   Plus,
@@ -23,6 +25,13 @@ import {
   tx,
 } from '../../data/translations';
 import { ASSETS, AppState, PLANNER_XP_REWARD, PlannerItem, PlannerSection, formatUnits } from '../../types/app';
+import {
+  IcsExportScope,
+  buildPlannerIcs,
+  doesPlannerItemMatchDate,
+  downloadIcsFile,
+  isRoutinePlannerItem,
+} from '../../utils/icsExport';
 import { BottomSheet } from '../ui/BottomSheet';
 import { SafeImage } from '../ui/SafeImage';
 
@@ -44,17 +53,7 @@ const SECTION_META: {
   { id: 'reminders', icon: BellRing, iconBg: 'bg-[#EEF2FF] text-[#4F46E5]' },
 ];
 
-function doesItemAppearOnDate(item: PlannerItem, iso: string): boolean {
-  if (item.date === iso) return true;
-  if (iso < item.date) return false;
-  if (item.repeatMode === 'daily' || item.section === 'routines') return true;
-  if (item.repeatMode === 'weekly') {
-    const startDay = new Date(item.date + 'T12:00:00').getDay();
-    const targetDay = new Date(iso + 'T12:00:00').getDay();
-    return startDay === targetDay;
-  }
-  return false;
-}
+const doesItemAppearOnDate = doesPlannerItemMatchDate;
 
 export function PlannerScreen({
   state,
@@ -69,6 +68,9 @@ export function PlannerScreen({
   const [monthPickerOpen, setMonthPickerOpen] = useState(false);
   const [activeFilter, setActiveFilter] = useState<PlannerSection | 'all'>('all');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [exportSheetOpen, setExportSheetOpen] = useState(false);
+  const [exportScope, setExportScope] = useState<IcsExportScope>('routines');
+  const [exportNotice, setExportNotice] = useState<string | null>(null);
 
   // Add / Edit bottom sheet state
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -208,8 +210,6 @@ export function PlannerScreen({
       completed: existing?.completed ?? false,
       xpAwardedDates: existing?.xpAwardedDates ?? [],
       xpReward: PLANNER_XP_REWARD,
-      coinReward: 0,
-      pointsReward: 0,
     });
     setSelectedDate(date);
     setSheetOpen(false);
@@ -217,6 +217,43 @@ export function PlannerScreen({
 
   const hasItemsOnDate = (iso: string) =>
     state.plannerItems.some((item) => doesItemAppearOnDate(item, iso));
+
+  const routineItems = useMemo(
+    () => state.plannerItems.filter(isRoutinePlannerItem),
+    [state.plannerItems]
+  );
+
+  const exportCandidates = useMemo(() => {
+    if (exportScope === 'routines') return routineItems;
+    if (exportScope === 'selectedDate') return dateItems;
+    return state.plannerItems;
+  }, [exportScope, routineItems, dateItems, state.plannerItems]);
+
+  const handleExportIcs = () => {
+    if (exportCandidates.length === 0) return;
+    const calName =
+      exportScope === 'routines'
+        ? 'Daily Routine - Routines'
+        : exportScope === 'selectedDate'
+          ? `Daily Routine - ${selectedDate}`
+          : 'Daily Routine Planner';
+    const filename =
+      exportScope === 'routines'
+        ? `daily-routine-routines-${todayISO}.ics`
+        : exportScope === 'selectedDate'
+          ? `daily-routine-${selectedDate}.ics`
+          : `daily-routine-planner-${todayISO}.ics`;
+
+    const icsContent = buildPlannerIcs(exportCandidates, calName);
+    downloadIcsFile(icsContent, filename);
+    setExportSheetOpen(false);
+    setExportNotice(
+      lang === 'bn'
+        ? `${exportCandidates.length}টি আইটেম .ics ক্যালেন্ডার ফাইল হিসেবে ডাউনলোড হয়েছে।`
+        : `Downloaded ${exportCandidates.length} item${exportCandidates.length === 1 ? '' : 's'} as .ics calendar file.`
+    );
+    setTimeout(() => setExportNotice(null), 4000);
+  };
 
   const weekdayLabels =
     lang === 'bn'
@@ -439,39 +476,60 @@ export function PlannerScreen({
         })}
       </section>
 
-      {/* Active Filter Caption & Desktop Add */}
+      {/* Active Filter Caption, Export .ics & Desktop Add */}
       <div className="flex items-center justify-between gap-2 px-1">
-        <div className="flex items-center gap-2 text-sm font-bold text-[#172B4D]">
-          <span>
+        <div className="flex items-center gap-2 text-sm font-bold text-[#172B4D] min-w-0">
+          <span className="truncate">
             {activeFilter === 'all'
               ? lang === 'bn'
                 ? 'এই দিনের সব আইটেম'
                 : 'All Items'
               : tx(UI_COPY.planner[activeFilter], lang)}
           </span>
-          <span className="text-xs font-medium text-[#718096] tabular-nums">
+          <span className="text-xs font-medium text-[#718096] tabular-nums shrink-0">
             ({visibleItems.length})
           </span>
           {activeFilter !== 'all' && (
             <button
               type="button"
               onClick={() => setActiveFilter('all')}
-              className="text-xs font-semibold text-[#2468C9] hover:underline cursor-pointer ml-1"
+              className="text-xs font-semibold text-[#2468C9] hover:underline cursor-pointer ml-1 shrink-0"
             >
               {lang === 'bn' ? 'সব দেখুন' : 'Show all'}
             </button>
           )}
         </div>
 
-        <button
-          type="button"
-          onClick={openCreateSheet}
-          className="hidden sm:inline-flex items-center gap-1.5 min-h-[42px] px-4 rounded-full bg-[#18A66A] hover:bg-[#148E5B] text-white text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap"
-        >
-          <Plus className="w-4 h-4" strokeWidth={2.3} />
-          <span>{tx(UI_COPY.planner.addItem, lang)}</span>
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              setExportScope(routineItems.length > 0 ? 'routines' : 'all');
+              setExportSheetOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 min-h-[40px] sm:min-h-[42px] px-3 sm:px-3.5 rounded-full bg-white hover:bg-[#F5F8FC] border border-[#E6EDF5] text-[#123B70] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <Download className="w-3.5 h-3.5" strokeWidth={2.2} />
+            <span>{lang === 'bn' ? '.ics এক্সপোর্ট' : 'Export .ics'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={openCreateSheet}
+            className="hidden sm:inline-flex items-center gap-1.5 min-h-[42px] px-4 rounded-full bg-[#18A66A] hover:bg-[#148E5B] text-white text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <Plus className="w-4 h-4" strokeWidth={2.3} />
+            <span>{tx(UI_COPY.planner.addItem, lang)}</span>
+          </button>
+        </div>
       </div>
+
+      {exportNotice && (
+        <div className="rounded-2xl bg-[#E9F8F1] border border-[#18A66A]/25 px-4 py-3 flex items-center gap-2.5 text-xs sm:text-sm font-medium text-[#116944]">
+          <CheckCircle2 className="w-4 h-4 text-[#18A66A] shrink-0" strokeWidth={2.2} />
+          <span>{exportNotice}</span>
+        </div>
+      )}
 
       {/* Items List / Friendly Empty State */}
       <section className="surface-card rounded-3xl overflow-hidden">
@@ -887,6 +945,104 @@ export function PlannerScreen({
             />
           </div>
         </form>
+      </BottomSheet>
+
+      {/* Export Calendar (.ics) Bottom Sheet */}
+      <BottomSheet
+        open={exportSheetOpen}
+        onClose={() => setExportSheetOpen(false)}
+        title={lang === 'bn' ? 'ক্যালেন্ডার এক্সপোর্ট (.ics)' : 'Export Calendar (.ics)'}
+        footer={
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setExportSheetOpen(false)}
+              className="flex-1 min-h-[44px] rounded-xl bg-white border border-[#E6EDF5] text-[#4A5568] text-sm font-semibold cursor-pointer"
+            >
+              {tx(UI_COPY.planner.cancel, lang)}
+            </button>
+            <button
+              type="button"
+              disabled={exportCandidates.length === 0}
+              onClick={handleExportIcs}
+              className="flex-1 min-h-[44px] rounded-xl bg-[#18A66A] hover:bg-[#148E5B] disabled:opacity-45 disabled:cursor-not-allowed text-white text-sm font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <Download className="w-4 h-4" strokeWidth={2.2} />
+              <span>{lang === 'bn' ? '.ics ডাউনলোড করুন' : 'Download .ics'}</span>
+            </button>
+          </div>
+        }
+      >
+        <div className="space-y-3">
+          <p className="text-xs sm:text-sm text-[#718096]">
+            {lang === 'bn'
+              ? 'Google Calendar, Apple Calendar বা Outlook-এ ইমপোর্ট করার জন্য স্ট্যান্ডার্ড .ics ফাইল ডাউনলোড করুন।'
+              : 'Download a standard .ics calendar file compatible with Google Calendar, Apple Calendar, and Outlook.'}
+          </p>
+
+          {(
+            [
+              {
+                id: 'routines' as IcsExportScope,
+                title: lang === 'bn' ? 'শুধু নিয়মিত রুটিন' : 'Scheduled routines only',
+                desc:
+                  lang === 'bn'
+                    ? 'প্রতিদিন ও সাপ্তাহিক পুনরাবৃত্ত রুটিনগুলো (RRULE সহ)'
+                    : 'Daily and weekly repeating routines (with RRULE)',
+                count: routineItems.length,
+              },
+              {
+                id: 'all' as IcsExportScope,
+                title: lang === 'bn' ? 'সব শিডিউল করা আইটেম' : 'All scheduled items',
+                desc:
+                  lang === 'bn'
+                    ? 'শিডিউল, টাস্ক, রুটিন ও রিমাইন্ডারসহ সম্পূর্ণ প্ল্যানার'
+                    : 'Complete planner including schedule, tasks, routines & reminders',
+                count: state.plannerItems.length,
+              },
+              {
+                id: 'selectedDate' as IcsExportScope,
+                title: lang === 'bn' ? 'শুধু নির্বাচিত দিনের প্ল্যান' : 'Selected day only',
+                desc: formatDisplayDate(selectedDate, lang),
+                count: dateItems.length,
+              },
+            ]
+          ).map((option) => {
+            const active = exportScope === option.id;
+            return (
+              <button
+                key={option.id}
+                type="button"
+                onClick={() => setExportScope(option.id)}
+                className={`w-full text-left p-3.5 rounded-2xl border transition-colors flex items-center justify-between gap-3 cursor-pointer ${
+                  active
+                    ? 'bg-[#E9F8F1] border-[#18A66A]'
+                    : 'bg-[#F8FAFC] border-[#E6EDF5] hover:border-[#18A66A]/40'
+                }`}
+              >
+                <div className="min-w-0">
+                  <div className="text-sm font-bold text-[#172B4D]">{option.title}</div>
+                  <div className="text-xs text-[#718096] mt-0.5">{option.desc}</div>
+                </div>
+                <span
+                  className={`min-w-[32px] h-7 px-2 rounded-full text-xs font-bold tabular-nums flex items-center justify-center shrink-0 ${
+                    active ? 'bg-[#18A66A] text-white' : 'bg-white border border-[#E6EDF5] text-[#4A5568]'
+                  }`}
+                >
+                  {option.count}
+                </span>
+              </button>
+            );
+          })}
+
+          {exportCandidates.length === 0 && (
+            <div className="rounded-xl bg-[#FFFBEB] border border-[#FDE68A] px-3.5 py-2.5 text-xs text-[#92400E]">
+              {lang === 'bn'
+                ? 'এই অংশে এক্সপোর্ট করার মতো কোনো আইটেম নেই। আগে প্ল্যানারে একটি রুটিন বা টাস্ক যোগ করুন।'
+                : 'No items to export in this selection yet. Add a routine or task to your planner first.'}
+            </div>
+          )}
+        </div>
       </BottomSheet>
     </div>
   );

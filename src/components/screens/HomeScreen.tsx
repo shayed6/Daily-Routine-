@@ -6,8 +6,6 @@ import {
   Check,
   ChevronRight,
   CloudSun,
-  Coins,
-  Droplets,
   Flame,
   Footprints,
   Languages,
@@ -46,26 +44,22 @@ import {
   AppState,
   CheckInSlotId,
   LEVEL_XP_STEP,
-  MAX_WATERINGS_TO_GROW,
   MainTab,
   SubView,
-  TREE_CATALOG,
-  WATER_COIN_REWARD,
-  WATER_COST_POINTS,
   formatUnits,
   xpHundredthsToDisplay,
 } from '../../types/app';
 import { ProgressRing } from '../ui/ProgressRing';
 import { SafeImage } from '../ui/SafeImage';
+import { buildLastNDaysSeries, computeTodayCompletionPct } from '../../utils/stats';
 
 interface HomeScreenProps {
   state: AppState;
   unreadCount: number;
+  displayTotalXpEarned?: number;
   onToggleLanguage: () => void;
   onToggleCheckIn: (slotId: CheckInSlotId) => void;
   onTogglePlannerItem: (id: string) => void;
-  onWaterPlot: (plotId: string) => void;
-  onCollectTree: (plotId: string) => void;
   onNavigateTab: (tab: MainTab) => void;
   onOpenSubView: (view: SubView) => void;
 }
@@ -94,15 +88,20 @@ function getLevelTierTitle(level: number, lang: 'bn' | 'en'): string {
 export function HomeScreen({
   state,
   unreadCount,
+  displayTotalXpEarned,
   onToggleLanguage,
   onToggleCheckIn,
   onTogglePlannerItem,
-  onWaterPlot,
-  onCollectTree,
   onNavigateTab,
   onOpenSubView,
 }: HomeScreenProps) {
   const lang = state.settings.language;
+  const shownTotalXp =
+    typeof displayTotalXpEarned === 'number'
+      ? displayTotalXpEarned
+      : state.profile.totalXpEarned;
+  const shownLevel = Math.floor(shownTotalXp / (LEVEL_XP_STEP * 100)) + 1;
+  const shownLevelXp = shownTotalXp % (LEVEL_XP_STEP * 100);
   const todayISO = getTodayISO();
   const todayItems = state.plannerItems.filter((item) => item.date === todayISO);
   const completedToday = todayItems.filter((item) => item.completed).length;
@@ -137,14 +136,6 @@ export function HomeScreen({
     day: 'numeric',
   });
 
-  const activePlot =
-    state.plots.find((p) => p.id === state.activePlotId) ??
-    state.plots.find((p) => p.owned && p.tree) ??
-    state.plots[0];
-  const activeSpecies = activePlot?.tree
-    ? TREE_CATALOG.find((s) => s.id === activePlot.tree!.speciesId) ?? TREE_CATALOG[0]
-    : null;
-
   const todaySpent = state.expenses
     .filter((e) => e.type === 'expense' && e.date === todayISO)
     .reduce((acc, e) => acc + e.amount, 0);
@@ -154,26 +145,30 @@ export function HomeScreen({
 
   const nextTask = pendingToday[0] ?? null;
 
-  const weekdayKeys = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
-  const todayDayKey = weekdayKeys[now.getDay()];
-  const consistencyData = state.weeklyStats.map((point) => {
-    const isToday = point.dayKey === todayDayKey;
-    return {
-      dayKey: point.dayKey,
-      label: lang === 'bn' ? point.labelBn : point.labelEn,
-      habits: isToday && totalUnits > 0 ? progressPercent : point.habits,
-      xp: xpHundredthsToDisplay(isToday ? Math.max(point.xp, state.profile.todayXpEarned) : point.xp),
-      isToday,
-    };
-  });
-  const consistencyAvg = Math.round(
-    consistencyData.reduce((sum, d) => sum + d.habits, 0) / Math.max(1, consistencyData.length)
-  );
+  const todayHabitsPct = computeTodayCompletionPct(state.plannerItems, state.checkIns, todayISO);
+  const consistencyData = buildLastNDaysSeries(state.dailyHistory, 7, todayISO, {
+    xp: state.profile.todayXpEarned,
+    habits: todayHabitsPct,
+  }).map((point) => ({
+    dayKey: point.dateISO,
+    label: lang === 'bn' ? point.labelBn : point.labelEn,
+    habits: point.habits,
+    xp: xpHundredthsToDisplay(point.xp),
+    isToday: point.dateISO === todayISO,
+  }));
+  const hasConsistencyData = consistencyData.some((d) => d.habits > 0 || d.xp > 0);
+  const consistencyAvg = hasConsistencyData
+    ? Math.round(
+        consistencyData.reduce((sum, d) => sum + d.habits, 0) / Math.max(1, consistencyData.length)
+      )
+    : 0;
   const strongDays = consistencyData.filter((d) => d.habits >= 80).length;
-  const bestDay = consistencyData.reduce(
-    (best, d) => (d.habits > best.habits ? d : best),
-    consistencyData[0] ?? { label: '—', habits: 0 }
-  );
+  const bestDay = hasConsistencyData
+    ? consistencyData.reduce(
+        (best, d) => (d.habits > best.habits ? d : best),
+        consistencyData[0]
+      )
+    : { label: '—', habits: 0 };
 
   return (
     <div className="space-y-4 sm:space-y-5 -mx-4 sm:mx-0 -mt-4 sm:mt-0">
@@ -249,12 +244,12 @@ export function HomeScreen({
             <div className="min-w-0 flex-1">
               <div className="text-[12px] sm:text-sm font-bold text-[#172B4D] truncate flex items-center gap-0.5">
                 <span className="truncate">
-                  Lv.{state.profile.level} {getLevelTierTitle(state.profile.level, lang)}
+                  Lv.{shownLevel} {getLevelTierTitle(shownLevel, lang)}
                 </span>
                 <ChevronRight className="w-3.5 h-3.5 text-[#718096] shrink-0" strokeWidth={2.2} />
               </div>
               <div className="text-[11px] sm:text-xs font-medium text-[#718096] tabular-nums mt-0.5">
-                {formatUnits(state.profile.xp)}/{LEVEL_XP_STEP} XP
+                {formatUnits(shownLevelXp)}/{LEVEL_XP_STEP} XP
               </div>
             </div>
           </button>
@@ -319,14 +314,14 @@ export function HomeScreen({
           </ProgressRing>
 
           <div className="pl-3 sm:pl-4 border-l border-[#E6EDF5] flex items-center gap-2 shrink-0">
-            <div className="space-y-1.5 text-xs sm:text-sm font-bold text-[#172B4D] tabular-nums">
+            <div className="space-y-1 text-xs sm:text-sm font-bold text-[#172B4D] tabular-nums">
               <div className="flex items-center gap-1.5">
                 <Star className="w-4 h-4 text-[#F59E0B] fill-[#FBBF24]" strokeWidth={1.8} />
-                <span>{formatUnits(state.profile.totalXpEarned)} XP</span>
+                <span>{formatUnits(shownTotalXp)} XP</span>
               </div>
-              <div className="flex items-center gap-1.5">
-                <Coins className="w-4 h-4 text-[#D97706]" strokeWidth={2} />
-                <span>{formatUnits(state.profile.coins)}</span>
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#18A66A]">
+                <Sprout className="w-3.5 h-3.5 text-[#18A66A]" strokeWidth={2.2} />
+                <span>Lv.{shownLevel}</span>
               </div>
             </div>
             <ChevronRight className="w-4 h-4 text-[#94A3B8]" strokeWidth={2.2} />
@@ -400,8 +395,8 @@ export function HomeScreen({
                 </h3>
                 <p className="text-xs text-[#4A6B5D] mt-0.5">
                   {lang === 'bn'
-                    ? 'নির্ধারিত সময়ে চেক-ইন করে XP ও পয়েন্ট সংগ্রহ করুন।'
-                    : 'Check in during each window to earn XP and points.'}
+                    ? 'নির্ধারিত সময়ে চেক-ইন করে XP সংগ্রহ করুন।'
+                    : 'Check in during each window to earn XP.'}
                 </p>
               </div>
             </div>
@@ -549,135 +544,56 @@ export function HomeScreen({
           </div>
         </section>
 
-        {/* 6. Bottom 2-Column Split: My Garden (with Blossom Tree) + Today's Focus Checklist */}
-        <div className="grid grid-cols-2 lg:grid-cols-12 gap-3 sm:gap-4 items-stretch pb-2">
-          {/* My Garden Card */}
-          <section className="lg:col-span-5 surface-card rounded-3xl p-4 flex flex-col justify-between overflow-hidden relative">
-            <div className="relative z-10">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-[14px] sm:text-base font-bold text-[#172B4D] flex items-center gap-1.5 truncate">
-                  <Leaf className="w-4 h-4 text-[#18A66A] shrink-0" strokeWidth={2.2} />
-                  <span className="truncate">{tx(UI_COPY.home.myGarden, lang)}</span>
-                </h3>
+        {/* 6. Today's Focus Interactive Checklist Card */}
+        <section className="surface-card rounded-3xl p-4 sm:p-5">
+          <button
+            type="button"
+            onClick={() => onNavigateTab('planner')}
+            className="w-full flex items-center justify-between gap-2 text-left mb-3 cursor-pointer"
+          >
+            <h3 className="text-[14px] sm:text-base font-bold text-[#172B4D] flex items-center gap-1.5 truncate">
+              <CalendarCheck className="w-4 h-4 text-[#18A66A] shrink-0" strokeWidth={2.2} />
+              <span className="truncate">
+                {tx(UI_COPY.home.dailyFocus, lang)} ({completedToday}/{totalToday})
+              </span>
+            </h3>
+            <ChevronRight className="w-4 h-4 text-[#94A3B8] shrink-0" strokeWidth={2.2} />
+          </button>
+
+          {todayItems.length === 0 ? (
+            <p className="text-xs text-[#718096] py-5 text-center">
+              {lang === 'bn' ? 'আজ কোনো কাজ নেই' : 'Nothing planned'}
+            </p>
+          ) : (
+            <div className="divide-y divide-[#EEF2F7]">
+              {todayItems.slice(0, 5).map((item) => (
                 <button
+                  key={item.id}
                   type="button"
-                  onClick={() => onOpenSubView('garden')}
-                  className="text-[11px] font-semibold text-[#18A66A] bg-[#E5F7EE] px-2.5 py-1 rounded-full cursor-pointer whitespace-nowrap shrink-0"
+                  onClick={() => onTogglePlannerItem(item.id)}
+                  className="w-full py-2.5 flex items-center gap-2.5 text-left cursor-pointer"
                 >
-                  {lang === 'bn' ? 'দেখুন' : 'Grow'}
-                </button>
-              </div>
-              <p className="text-[11px] sm:text-xs text-[#718096] mt-1 leading-snug">
-                {activeSpecies
-                  ? `${activeSpecies.name[lang]} · ${activePlot?.tree?.growthPoints ?? 0}%`
-                  : lang === 'bn'
-                    ? 'বীজ লাগান এবং বড় হতে দেখুন'
-                    : 'Plant a seed and watch it grow'}
-              </p>
-            </div>
-
-            <div className="my-2 flex items-center justify-center">
-              <SafeImage
-                src={ASSETS.blossomTree}
-                alt={activeSpecies ? activeSpecies.name[lang] : tx(UI_COPY.home.myGarden, lang)}
-                className="w-28 h-28 sm:w-36 sm:h-36 object-contain mix-blend-multiply select-none"
-              />
-            </div>
-
-            <div className="relative z-10">
-              {activePlot?.tree && activeSpecies ? (
-                (activePlot.tree.wateringsCount ?? 0) >= MAX_WATERINGS_TO_GROW ? (
-                  <button
-                    type="button"
-                    onClick={() => onCollectTree(activePlot.id)}
-                    className="w-full min-h-[38px] rounded-xl bg-[#18A66A] hover:bg-[#148E5B] text-white text-xs font-semibold flex items-center justify-center gap-1 cursor-pointer"
+                  <span
+                    className={`w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 transition-colors ${
+                      item.completed
+                        ? 'bg-[#18A66A] border-[#18A66A] text-white'
+                        : 'border-[#CBD5E1] bg-white'
+                    }`}
                   >
-                    <Leaf className="w-3.5 h-3.5" strokeWidth={2} />
-                    <span>{tx(UI_COPY.garden.moveToCollection, lang)}</span>
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    disabled={
-                      activePlot.tree.lastWateredDate === todayISO ||
-                      state.profile.points < WATER_COST_POINTS
-                    }
-                    onClick={() => onWaterPlot(activePlot.id)}
-                    className="w-full min-h-[38px] rounded-xl bg-[#2468C9] hover:bg-[#1C54A2] disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-semibold flex items-center justify-center gap-1 cursor-pointer"
-                  >
-                    <Droplets className="w-3.5 h-3.5" strokeWidth={2} />
-                    <span>
-                      {activePlot.tree.lastWateredDate === todayISO
-                        ? tx(UI_COPY.garden.wateredToday, lang)
-                        : `-${formatUnits(WATER_COST_POINTS)} pts · +${formatUnits(WATER_COIN_REWARD)}`}
-                    </span>
-                  </button>
-                )
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => onOpenSubView('garden')}
-                  className="w-full min-h-[38px] rounded-xl bg-[#18A66A] hover:bg-[#148E5B] text-white text-xs font-semibold cursor-pointer"
-                >
-                  {tx(UI_COPY.garden.plantTree, lang)}
-                </button>
-              )}
-            </div>
-          </section>
-
-          {/* Today's Focus Interactive Checklist Card */}
-          <section className="lg:col-span-7 surface-card rounded-3xl p-4 flex flex-col justify-between min-w-0">
-            <div>
-              <button
-                type="button"
-                onClick={() => onNavigateTab('planner')}
-                className="w-full flex items-center justify-between gap-2 text-left mb-3 cursor-pointer"
-              >
-                <h3 className="text-[14px] sm:text-base font-bold text-[#172B4D] flex items-center gap-1.5 truncate">
-                  <CalendarCheck className="w-4 h-4 text-[#18A66A] shrink-0" strokeWidth={2.2} />
-                  <span className="truncate">
-                    {tx(UI_COPY.home.dailyFocus, lang)} ({completedToday}/{totalToday})
+                    {item.completed && <Check className="w-3 h-3" strokeWidth={3} />}
                   </span>
-                </h3>
-                <ChevronRight className="w-4 h-4 text-[#94A3B8] shrink-0" strokeWidth={2.2} />
-              </button>
-
-              {todayItems.length === 0 ? (
-                <p className="text-xs text-[#718096] py-6 text-center">
-                  {lang === 'bn' ? 'আজ কোনো কাজ নেই' : 'Nothing planned'}
-                </p>
-              ) : (
-                <div className="divide-y divide-[#EEF2F7]">
-                  {todayItems.slice(0, 4).map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => onTogglePlannerItem(item.id)}
-                      className="w-full py-2.5 flex items-center gap-2.5 text-left cursor-pointer"
-                    >
-                      <span
-                        className={`w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 transition-colors ${
-                          item.completed
-                            ? 'bg-[#18A66A] border-[#18A66A] text-white'
-                            : 'border-[#CBD5E1] bg-white'
-                        }`}
-                      >
-                        {item.completed && <Check className="w-3 h-3" strokeWidth={3} />}
-                      </span>
-                      <span
-                        className={`text-xs sm:text-sm font-medium truncate ${
-                          item.completed ? 'text-[#718096] line-through' : 'text-[#172B4D]'
-                        }`}
-                      >
-                        {item.title}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              )}
+                  <span
+                    className={`text-xs sm:text-sm font-medium truncate ${
+                      item.completed ? 'text-[#718096] line-through' : 'text-[#172B4D]'
+                    }`}
+                  >
+                    {item.title}
+                  </span>
+                </button>
+              ))}
             </div>
-          </section>
-        </div>
+          )}
+        </section>
 
         {/* 7. Daily Habit Consistency Breakdown Card (Recharts 7-Day Trend) */}
         <section className="surface-card rounded-3xl p-4 sm:p-5 pb-5">
@@ -796,6 +712,14 @@ export function HomeScreen({
               </AreaChart>
             </ResponsiveContainer>
           </div>
+
+          {!hasConsistencyData && (
+            <p className="mt-2 text-xs text-center text-[#718096]">
+              {lang === 'bn'
+                ? 'চেক-ইন বা প্ল্যান সম্পন্ন করলে গত ৭ দিনের ধারাবাহিকতা এখানে তৈরি হবে।'
+                : 'Complete check-ins or plans to build your 7-day trend.'}
+            </p>
+          )}
 
           <div className="mt-3.5 pt-3.5 border-t border-[#EEF2F7] grid grid-cols-3 gap-2 sm:gap-4 text-center">
             <div className="min-w-0">

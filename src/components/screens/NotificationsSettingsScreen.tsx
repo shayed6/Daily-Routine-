@@ -1,5 +1,15 @@
 import React, { useState } from 'react';
-import { Bell, CheckCheck, Languages, Plus, RotateCcw, Tag, Trash2 } from 'lucide-react';
+import {
+  Bell,
+  CheckCheck,
+  ChevronRight,
+  Languages,
+  Plus,
+  RotateCcw,
+  ShieldCheck,
+  Tag,
+  Trash2,
+} from 'lucide-react';
 import { SLOT_LABELS, UI_COPY, tx } from '../../data/translations';
 import { AppSettings, AppState, CATEGORY_COLOR_SWATCHES, Language, formatUnits } from '../../types/app';
 
@@ -106,7 +116,8 @@ interface SettingsScreenProps {
   onUpdateDailyXpGoal: (goal: number) => void;
   onAddCustomCategory: (name: string, color: string) => void;
   onDeleteCustomCategory: (id: string) => void;
-  onResetDemoData: () => void;
+  onResetAllData: () => void;
+  onOpenPrivacy: () => void;
 }
 
 export function SettingsScreen({
@@ -116,7 +127,8 @@ export function SettingsScreen({
   onUpdateDailyXpGoal,
   onAddCustomCategory,
   onDeleteCustomCategory,
-  onResetDemoData,
+  onResetAllData,
+  onOpenPrivacy,
 }: SettingsScreenProps) {
   const lang = state.settings.language;
   const [confirmReset, setConfirmReset] = useState(false);
@@ -213,11 +225,6 @@ export function SettingsScreen({
             state.settings.nightReminder,
             (v) => onUpdateSettings({ nightReminder: v })
           )}
-          {toggleRow(
-            tx(UI_COPY.settings.gardenAlerts, lang),
-            state.settings.gardenAlerts,
-            (v) => onUpdateSettings({ gardenAlerts: v })
-          )}
         </div>
       </section>
 
@@ -249,11 +256,11 @@ export function SettingsScreen({
           </label>
           <input
             type="number"
-            min={1000}
+            min={0}
             step={500}
             value={state.settings.monthlyBudget}
             onChange={(e) =>
-              onUpdateSettings({ monthlyBudget: Math.max(1000, Number(e.target.value) || 0) })
+              onUpdateSettings({ monthlyBudget: Math.max(0, Number(e.target.value) || 0) })
             }
             className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#F5F8FC] border border-[#E6EDF5] text-sm tabular-nums"
           />
@@ -350,43 +357,95 @@ export function SettingsScreen({
         </div>
       </section>
 
-      {/* Reset Sample Data */}
-      <section className="surface-card rounded-2xl p-5">
-        {!confirmReset ? (
-          <button
-            type="button"
-            onClick={() => setConfirmReset(true)}
-            className="min-h-[44px] px-4 rounded-xl bg-[#FEE2E2]/70 hover:bg-[#FEE2E2] text-[#B91C1C] text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
+      {/* Settings > Data: Auto-save notice + Reset all data with confirm dialog */}
+      <section className="surface-card rounded-2xl p-5 space-y-3">
+        <div>
+          <h3 className="text-sm font-bold text-[#172B4D]">
+            {lang === 'bn' ? 'ডেটা' : 'Data'}
+          </h3>
+          <p className="text-xs text-[#718096] mt-0.5 leading-relaxed">
+            {lang === 'bn'
+              ? 'প্রতিটি পরিবর্তন এই ডিভাইসে তাৎক্ষণিকভাবে সংরক্ষিত হয় — কোনো সেভ বা সিঙ্ক বোতামের প্রয়োজন নেই।'
+              : 'Every change is saved automatically on this device right away — no save or sync button needed.'}
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setConfirmReset(true)}
+          className="min-h-[44px] px-4 rounded-xl bg-[#FEE2E2]/70 hover:bg-[#FEE2E2] text-[#B91C1C] text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
+        >
+          <RotateCcw className="w-4 h-4" strokeWidth={2} />
+          <span>{tx(UI_COPY.settings.resetData, lang)}</span>
+        </button>
+
+        {confirmReset && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="reset-data-title"
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#0D2545]/45 backdrop-blur-[2px]"
           >
-            <RotateCcw className="w-4 h-4" strokeWidth={2} />
-            <span>{tx(UI_COPY.settings.resetData, lang)}</span>
-          </button>
-        ) : (
-          <div className="space-y-3">
-            <p className="text-sm font-medium text-[#172B4D]">
-              {tx(UI_COPY.settings.resetConfirm, lang)}
-            </p>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={() => setConfirmReset(false)}
-                className="min-h-[44px] px-4 rounded-xl bg-[#F5F8FC] text-sm font-semibold text-[#4A5568] cursor-pointer"
-              >
-                {tx(UI_COPY.planner.cancel, lang)}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  onResetDemoData();
-                  setConfirmReset(false);
-                }}
-                className="min-h-[44px] px-4 rounded-xl bg-[#DC2626] text-white text-sm font-semibold cursor-pointer"
-              >
-                {tx(UI_COPY.settings.resetData, lang)}
-              </button>
+            <div className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-xl border border-[#E6EDF5] space-y-4">
+              <div>
+                <h4 id="reset-data-title" className="text-base font-bold text-[#172B4D]">
+                  {tx(UI_COPY.settings.resetData, lang)}
+                </h4>
+                <p className="mt-1.5 text-sm text-[#4A5568] leading-relaxed">
+                  {tx(UI_COPY.settings.resetConfirm, lang)}
+                </p>
+              </div>
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setConfirmReset(false)}
+                  className="min-h-[44px] px-4 rounded-xl bg-[#F5F8FC] hover:bg-[#EAF1FA] text-sm font-semibold text-[#4A5568] cursor-pointer"
+                >
+                  {tx(UI_COPY.planner.cancel, lang)}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onResetAllData();
+                    setConfirmReset(false);
+                  }}
+                  className="min-h-[44px] px-4 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white text-sm font-semibold cursor-pointer"
+                >
+                  {tx(UI_COPY.settings.resetData, lang)}
+                </button>
+              </div>
             </div>
           </div>
         )}
+      </section>
+
+      {/* Privacy & Legal */}
+      <section className="surface-card rounded-2xl overflow-hidden">
+        <a
+          href="/privacy"
+          onClick={(e) => {
+            e.preventDefault();
+            onOpenPrivacy();
+          }}
+          className="w-full min-h-[60px] px-5 py-3.5 flex items-center justify-between gap-3 hover:bg-[#FAFCFF] transition-colors"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="w-9 h-9 rounded-xl bg-[#E9F8F1] text-[#18A66A] flex items-center justify-center shrink-0">
+              <ShieldCheck className="w-5 h-5" strokeWidth={2} />
+            </span>
+            <div className="min-w-0">
+              <div className="text-sm font-bold text-[#172B4D]">
+                {tx(UI_COPY.modules.privacy, lang)}
+              </div>
+              <div className="text-xs text-[#718096] truncate">
+                {lang === 'bn'
+                  ? 'ডেটা স্টোরেজ, লোকেশন ও থার্ড-পার্টি নীতি (/privacy)'
+                  : 'Local data, location & third-party policy (/privacy)'}
+              </div>
+            </div>
+          </div>
+          <ChevronRight className="w-4 h-4 text-[#94A3B8] shrink-0" strokeWidth={2} />
+        </a>
       </section>
     </div>
   );
