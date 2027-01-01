@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { createInitialState } from '../data/initialState';
 import { getCheckInWindowStatus, getTodayISO } from '../data/translations';
+import { CloudEventRecord } from '../lib/firebase';
 import {
   ActivityEntry,
   AppSettings,
@@ -447,7 +448,7 @@ function normalizeLoadedState(parsed: AppState): AppState {
 
   const events = (Array.isArray(parsed.events) ? parsed.events : createInitialState().events).map((e) => ({
     ...e,
-    xpReward: CHALLENGE_XP_REWARD,
+    xpReward: e.isCloud ? Math.max(0, Math.round(Number(e.xpReward) || 0)) : CHALLENGE_XP_REWARD,
   }));
 
   const normalized: AppState = {
@@ -1443,6 +1444,44 @@ export function useAppState(
     });
   }, []);
 
+  const mergeCloudEvents = useCallback((cloudEvents: CloudEventRecord[]) => {
+    setState((prev) => {
+      const localMap = new Map(prev.events.map((e) => [e.id, e]));
+      const cloudIds = new Set(cloudEvents.map((e) => e.id));
+
+      const mappedCloud = cloudEvents.map((ce) => {
+        const existing = localMap.get(ce.id);
+        return {
+          id: ce.id,
+          title: ce.title,
+          description: ce.description,
+          category: ce.category,
+          participants: existing?.joined ? 1 : 0,
+          daysLeft: ce.daysLeft,
+          durationLabel: ce.durationLabel,
+          xpReward: ce.xpReward,
+          badgeTitle: ce.badgeTitle,
+          joined: Boolean(existing?.joined),
+          progress: existing ? Math.min(ce.target, Math.max(0, existing.progress)) : 0,
+          target: ce.target,
+          unit: ce.unit,
+          claimed: Boolean(existing?.claimed),
+          featured: ce.featured,
+          imageUrl: ce.imageUrl || undefined,
+          isCloud: true,
+        };
+      });
+
+      // Keep built-in local events that were not replaced/deleted from cloud
+      const keptLocal = prev.events.filter((e) => !e.isCloud && !cloudIds.has(e.id));
+
+      return {
+        ...prev,
+        events: [...mappedCloud, ...keptLocal],
+      };
+    });
+  }, []);
+
   const resetAllData = useCallback(() => {
     const lang = state.settings.language;
     const fresh = createInitialState(lang);
@@ -1469,6 +1508,7 @@ export function useAppState(
     toggleJoinEvent,
     logEventProgress,
     claimEventReward,
+    mergeCloudEvents,
     addExpense,
     deleteExpense,
     addWorkout,

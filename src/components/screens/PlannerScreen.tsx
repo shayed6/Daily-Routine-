@@ -24,7 +24,7 @@ import {
   getTodayISO,
   tx,
 } from '../../data/translations';
-import { ASSETS, AppState, PLANNER_XP_REWARD, PlannerItem, PlannerSection, formatUnits } from '../../types/app';
+import { AppState, PLANNER_XP_REWARD, PlannerItem, PlannerSection, formatUnits } from '../../types/app';
 import {
   IcsExportScope,
   buildPlannerIcs,
@@ -33,10 +33,12 @@ import {
   isRoutinePlannerItem,
 } from '../../utils/icsExport';
 import { BottomSheet } from '../ui/BottomSheet';
-import { SafeImage } from '../ui/SafeImage';
+import { RotatingHeroBanner } from '../ui/RotatingHeroBanner';
 
 interface PlannerScreenProps {
   state: AppState;
+  heroSceneIndex: number;
+  onCycleHeroScene: () => void;
   onToggleItem: (id: string) => void;
   onSaveItem: (item: Omit<PlannerItem, 'id'> & { id?: string }) => void;
   onDeleteItem: (id: string) => void;
@@ -57,6 +59,8 @@ const doesItemAppearOnDate = doesPlannerItemMatchDate;
 
 export function PlannerScreen({
   state,
+  heroSceneIndex,
+  onCycleHeroScene,
   onToggleItem,
   onSaveItem,
   onDeleteItem,
@@ -268,26 +272,14 @@ export function PlannerScreen({
 
   return (
     <div className="space-y-4 sm:space-y-5">
-      {/* 1. Illustrated Header Banner matching Home */}
-      <section className="relative overflow-hidden rounded-3xl shadow-sm min-h-[132px] sm:min-h-[148px] flex items-end bg-[#5EBDF6]">
-        <SafeImage
-          src={ASSETS.heroCottage}
-          alt={tx(UI_COPY.planner.title, lang)}
-          className="absolute inset-0 w-full h-full object-cover object-center"
-        />
-        <div
-          aria-hidden="true"
-          className="absolute inset-0 bg-gradient-to-r from-[#0F3559]/80 via-[#0F3559]/45 to-transparent"
-        />
-        <div className="relative z-10 w-full p-5 sm:p-6 flex items-end justify-between gap-3 text-white">
-          <div className="min-w-0">
-            <h2 className="text-2xl sm:text-[28px] font-extrabold tracking-tight drop-shadow-sm">
-              {tx(UI_COPY.planner.title, lang)}
-            </h2>
-            <p className="text-xs sm:text-sm text-white/90 mt-0.5 truncate">
-              {formatDisplayDate(selectedDate, lang)}
-            </p>
-          </div>
+      {/* 1. Auto-Rotating Illustrated Header Banner matching Home */}
+      <RotatingHeroBanner
+        sceneIndex={heroSceneIndex}
+        lang={lang}
+        title={tx(UI_COPY.planner.title, lang)}
+        subtitle={formatDisplayDate(selectedDate, lang)}
+        onCycle={onCycleHeroScene}
+        rightSlot={
           <button
             type="button"
             onClick={() => setSelectedDate(todayISO)}
@@ -295,8 +287,8 @@ export function PlannerScreen({
           >
             {lang === 'bn' ? 'আজকে ফিরুন' : 'Today'}
           </button>
-        </div>
-      </section>
+        }
+      />
 
       {/* 2. Week Strip with Month Picker */}
       <section className="surface-card rounded-3xl p-3.5 sm:p-4 space-y-3">

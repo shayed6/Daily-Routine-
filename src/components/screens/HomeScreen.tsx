@@ -15,6 +15,7 @@ import {
   Lock,
   MoonStar,
   Plus,
+  RefreshCw,
   Settings,
   Sprout,
   Star,
@@ -42,16 +43,17 @@ import {
   tx,
 } from '../../data/translations';
 import {
-  ASSETS,
   AppState,
   COMPANION_PETS,
   CheckInSlotId,
+  HERO_SCENES,
   LEVEL_XP_STEP,
   MainTab,
   SubView,
   formatUnits,
   xpHundredthsToDisplay,
 } from '../../types/app';
+import { BottomSheet } from '../ui/BottomSheet';
 import { ProgressRing } from '../ui/ProgressRing';
 import { SafeImage } from '../ui/SafeImage';
 import { buildLastNDaysSeries, computeTodayCompletionPct } from '../../utils/stats';
@@ -61,6 +63,8 @@ interface HomeScreenProps {
   state: AppState;
   unreadCount: number;
   displayTotalXpEarned?: number;
+  heroSceneIndex: number;
+  onCycleHeroScene: () => void;
   onToggleLanguage: () => void;
   onToggleCheckIn: (slotId: CheckInSlotId) => void;
   onTogglePlannerItem: (id: string) => void;
@@ -94,6 +98,8 @@ export function HomeScreen({
   state,
   unreadCount,
   displayTotalXpEarned,
+  heroSceneIndex,
+  onCycleHeroScene,
   onToggleLanguage,
   onToggleCheckIn,
   onTogglePlannerItem,
@@ -126,11 +132,32 @@ export function HomeScreen({
     return () => window.clearInterval(id);
   }, []);
 
-  // Rotating cute companion pet (cat, rabbit, dog, cow, goat, turtle, fish)
-  const [petIndex, setPetIndex] = useState(() => {
+  // Companion pet selector state (auto-rotate or user-pinned favorite pet)
+  const PET_PREF_KEY = 'myday_companion_pet_pref_v1';
+  const [petAutoRotate, setPetAutoRotate] = useState<boolean>(() => {
     try {
+      const raw = localStorage.getItem(PET_PREF_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { auto?: boolean };
+        if (typeof parsed.auto === 'boolean') return parsed.auto;
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return true;
+  });
+  const [petIndex, setPetIndex] = useState<number>(() => {
+    try {
+      const raw = localStorage.getItem(PET_PREF_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { auto?: boolean; petId?: string };
+        const foundIdx = COMPANION_PETS.findIndex((p) => p.id === parsed.petId);
+        if (parsed.auto === false && foundIdx >= 0) return foundIdx;
+      }
       const saved = Number(localStorage.getItem('myday_last_pet_idx'));
-      const next = Number.isFinite(saved) ? (saved + 1) % COMPANION_PETS.length : Math.floor(Math.random() * COMPANION_PETS.length);
+      const next = Number.isFinite(saved)
+        ? (saved + 1) % COMPANION_PETS.length
+        : Math.floor(Math.random() * COMPANION_PETS.length);
       localStorage.setItem('myday_last_pet_idx', String(next));
       return next;
     } catch {
@@ -138,6 +165,32 @@ export function HomeScreen({
     }
   });
   const [petVisible, setPetVisible] = useState(true);
+  const [petPickerOpen, setPetPickerOpen] = useState(false);
+
+  const savePetPref = (auto: boolean, petId: string) => {
+    try {
+      localStorage.setItem(PET_PREF_KEY, JSON.stringify({ auto, petId }));
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  const selectPet = (index: number) => {
+    const safeIdx = ((index % COMPANION_PETS.length) + COMPANION_PETS.length) % COMPANION_PETS.length;
+    setPetAutoRotate(false);
+    savePetPref(false, COMPANION_PETS[safeIdx].id);
+    setPetVisible(false);
+    window.setTimeout(() => {
+      setPetIndex(safeIdx);
+      setPetVisible(true);
+    }, 150);
+  };
+
+  const toggleAutoRotate = () => {
+    const nextAuto = !petAutoRotate;
+    setPetAutoRotate(nextAuto);
+    savePetPref(nextAuto, COMPANION_PETS[petIndex].id);
+  };
 
   const cyclePet = () => {
     setPetVisible(false);
@@ -146,16 +199,20 @@ export function HomeScreen({
         const next = (prev + 1) % COMPANION_PETS.length;
         try {
           localStorage.setItem('myday_last_pet_idx', String(next));
+          if (!petAutoRotate) {
+            savePetPref(false, COMPANION_PETS[next].id);
+          }
         } catch {
           // Ignore storage errors
         }
         return next;
       });
       setPetVisible(true);
-    }, 200);
+    }, 180);
   };
 
   useEffect(() => {
+    if (!petAutoRotate) return;
     const timer = window.setInterval(() => {
       setPetVisible(false);
       window.setTimeout(() => {
@@ -172,7 +229,7 @@ export function HomeScreen({
       }, 220);
     }, 8000);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [petAutoRotate]);
 
   const currentPet = COMPANION_PETS[petIndex] ?? COMPANION_PETS[0];
 
@@ -233,18 +290,47 @@ export function HomeScreen({
 
   return (
     <div className="space-y-4 sm:space-y-5 -mx-4 sm:mx-0 -mt-4 sm:mt-0">
-      {/* 1. Illustrated Garden Cottage Hero Banner */}
+      {/* 1. Auto-Rotating Illustrated Garden Cottage Hero Banner */}
       <section className="relative overflow-hidden sm:rounded-3xl shadow-sm min-h-[218px] sm:min-h-[250px] flex flex-col justify-between bg-[#5EBDF6]">
-        <SafeImage
-          src={ASSETS.heroCottage}
-          alt={tx(UI_COPY.appName, lang)}
-          className="absolute inset-0 w-full h-full object-cover object-center"
-        />
+        {HERO_SCENES.map((scene, idx) => {
+          const safeIdx = ((heroSceneIndex % HERO_SCENES.length) + HERO_SCENES.length) % HERO_SCENES.length;
+          return (
+            <SafeImage
+              key={scene.id}
+              src={scene.src}
+              alt={scene.label[lang]}
+              className={`absolute inset-0 w-full h-full object-cover object-center transition-opacity duration-1000 ease-in-out select-none pointer-events-none ${
+                scene.cropBorder ? 'scale-[1.08]' : 'scale-[1.02]'
+              } ${idx === safeIdx ? 'opacity-100' : 'opacity-0'}`}
+            />
+          );
+        })}
         {/* Gentle contrast scrim only behind top bar text & bottom overlap area */}
         <div
           aria-hidden="true"
           className="absolute inset-0 bg-gradient-to-b from-[#0E3A5F]/45 via-transparent to-[#0D2E1D]/25 pointer-events-none"
         />
+
+        {/* Scene dots tap-to-cycle pill */}
+        <button
+          type="button"
+          onClick={onCycleHeroScene}
+          title={lang === 'bn' ? 'দৃশ্য বদলাতে ট্যাপ করুন' : 'Tap to change scene'}
+          aria-label={lang === 'bn' ? 'দৃশ্য বদলান' : 'Change scene'}
+          className="absolute top-[58px] right-4 sm:right-6 z-10 inline-flex items-center gap-1 px-2 py-1 rounded-full bg-black/25 hover:bg-black/35 backdrop-blur-xs transition-colors cursor-pointer"
+        >
+          {HERO_SCENES.map((scene, idx) => {
+            const safeIdx = ((heroSceneIndex % HERO_SCENES.length) + HERO_SCENES.length) % HERO_SCENES.length;
+            return (
+              <span
+                key={scene.id}
+                className={`block h-1.5 rounded-full transition-all duration-300 ${
+                  idx === safeIdx ? 'w-3.5 bg-white' : 'w-1.5 bg-white/55'
+                }`}
+              />
+            );
+          })}
+        </button>
 
         {/* Top Row: Brand Title + Bell / Settings / Lang */}
         <div className="relative z-10 px-4 sm:px-6 pt-4 flex items-start justify-between gap-3">
@@ -313,43 +399,62 @@ export function HomeScreen({
             </div>
           </button>
 
-          {/* Right: Greeting + Date + Rotating Cute Companion Pet */}
-          <button
-            type="button"
-            onClick={cyclePet}
-            title={
-              lang === 'bn'
-                ? `${currentPet.name.bn} — অন্য প্রাণী দেখতে ট্যাপ করুন`
-                : `${currentPet.name.en} — tap to meet the next pet`
-            }
-            aria-label={
-              lang === 'bn'
-                ? `${currentPet.name.bn}, অন্য পোষা প্রাণী দেখতে ট্যাপ করুন`
-                : `${currentPet.name.en}, tap to switch companion pet`
-            }
-            className="col-span-7 sm:col-span-7 relative bg-[#FFFDF5]/95 backdrop-blur-md rounded-[22px] pl-3.5 pr-16 sm:pr-24 py-2.5 sm:py-3.5 shadow-[0_6px_20px_rgba(18,59,112,0.12)] border border-white flex flex-col justify-center overflow-hidden min-w-0 text-left cursor-pointer hover:bg-[#FFFDF5] transition-colors"
-          >
-            <div className="text-[13px] sm:text-[15px] font-bold text-[#172B4D] truncate">
-              {tx(greeting, lang)}
-            </div>
-            <div className="text-[11px] sm:text-xs text-[#4A5568] leading-snug mt-0.5 line-clamp-2 tabular-nums">
-              {shortDate} ·{' '}
-              {pendingToday.length === 0
-                ? lang === 'bn'
-                  ? 'সব শেষ'
-                  : 'All caught up'
-                : lang === 'bn'
-                  ? `${pendingToday.length}টি বাকি`
-                  : `${pendingToday.length} left`}
-            </div>
-            <SafeImage
-              src={currentPet.src}
-              alt={currentPet.name[lang]}
-              className={`absolute -right-1 bottom-0 w-[68px] h-[68px] sm:w-[82px] sm:h-[82px] object-contain mix-blend-multiply pointer-events-none select-none transition-all duration-300 ease-out ${
-                petVisible ? 'opacity-100 scale-100' : 'opacity-0 scale-90'
-              }`}
-            />
-          </button>
+          {/* Right: Greeting + Date + Companion Pet Selector */}
+          <div className="col-span-7 sm:col-span-7 relative bg-[#FFFDF5]/95 backdrop-blur-md rounded-[22px] pl-3.5 pr-16 sm:pr-24 py-2.5 sm:py-3.5 shadow-[0_6px_20px_rgba(18,59,112,0.12)] border border-white flex flex-col justify-center overflow-hidden min-w-0">
+            <button
+              type="button"
+              onClick={() => setPetPickerOpen(true)}
+              aria-label={
+                lang === 'bn'
+                  ? `পোষা প্রাণী নির্বাচন করুন (বর্তমানে ${currentPet.name.bn})`
+                  : `Choose companion pet (current: ${currentPet.name.en})`
+              }
+              className="text-left min-w-0 cursor-pointer"
+            >
+              <div className="text-[13px] sm:text-[15px] font-bold text-[#172B4D] truncate">
+                {tx(greeting, lang)}
+              </div>
+              <div className="text-[11px] sm:text-xs text-[#4A5568] leading-snug mt-0.5 line-clamp-1 tabular-nums">
+                {shortDate} ·{' '}
+                {pendingToday.length === 0
+                  ? lang === 'bn'
+                    ? 'সব শেষ'
+                    : 'All caught up'
+                  : lang === 'bn'
+                    ? `${pendingToday.length}টি বাকি`
+                    : `${pendingToday.length} left`}
+              </div>
+              <div className="mt-1.5 inline-flex items-center gap-1 text-[10px] font-semibold text-[#18A66A]">
+                <span>{currentPet.name[lang]}</span>
+                <span className="text-[#94A3B8]">·</span>
+                <span className="text-[#2468C9]">
+                  {lang === 'bn' ? 'বদলান' : 'Switch'}
+                </span>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={cyclePet}
+              title={
+                lang === 'bn'
+                  ? 'পরের প্রাণী দেখতে ট্যাপ করুন'
+                  : 'Tap to cycle to next pet'
+              }
+              aria-label={
+                lang === 'bn' ? 'পরের প্রাণী দেখুন' : 'Cycle to next pet'
+              }
+              className="absolute right-0 bottom-0 w-[68px] h-[68px] sm:w-[82px] sm:h-[82px] flex items-end justify-end cursor-pointer"
+            >
+              <SafeImage
+                src={currentPet.src}
+                alt={currentPet.name[lang]}
+                className={`w-full h-full object-contain mix-blend-multiply select-none transition-all duration-300 ease-out ${
+                  petVisible ? 'opacity-100 scale-100' : 'opacity-0 scale-90'
+                }`}
+              />
+            </button>
+          </div>
         </div>
       </section>
 
@@ -879,6 +984,99 @@ export function HomeScreen({
           </div>
         </section>
       </div>
+
+      {/* Companion Pet Selector Bottom Sheet */}
+      <BottomSheet
+        open={petPickerOpen}
+        onClose={() => setPetPickerOpen(false)}
+        title={lang === 'bn' ? 'পছন্দের পোষা প্রাণী বেছে নিন' : 'Choose Your Companion Pet'}
+        footer={
+          <button
+            type="button"
+            onClick={() => setPetPickerOpen(false)}
+            className="w-full min-h-[44px] rounded-xl bg-[#123B70] text-white text-sm font-semibold cursor-pointer"
+          >
+            {tx(UI_COPY.common.close, lang)}
+          </button>
+        }
+      >
+        <div className="space-y-4">
+          {/* Auto-rotate toggle row */}
+          <div className="rounded-2xl bg-[#F5F8FC] border border-[#E6EDF5] p-3.5 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-[#E5F7EE] text-[#18A66A] flex items-center justify-center shrink-0">
+                <RefreshCw className="w-4 h-4" strokeWidth={2.2} />
+              </div>
+              <div className="min-w-0">
+                <div className="text-sm font-bold text-[#172B4D]">
+                  {lang === 'bn' ? 'স্বয়ংক্রিয় পরিবর্তন' : 'Auto-rotate pets'}
+                </div>
+                <div className="text-xs text-[#718096]">
+                  {lang === 'bn'
+                    ? 'প্রতি ৮ সেকেন্ড পর পর নতুন প্রাণী দেখাবে'
+                    : 'Cycles through all 7 cute pets every 8 seconds'}
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={petAutoRotate}
+              onClick={toggleAutoRotate}
+              className={`w-11 h-6 rounded-full relative transition-colors shrink-0 cursor-pointer ${
+                petAutoRotate ? 'bg-[#18A66A]' : 'bg-[#CBD5E1]'
+              }`}
+            >
+              <span
+                className={`block w-4.5 h-4.5 rounded-full bg-white shadow-xs transition-transform absolute top-[3px] ${
+                  petAutoRotate ? 'translate-x-[23px]' : 'translate-x-[3px]'
+                }`}
+              />
+            </button>
+          </div>
+
+          {/* 7 Cute Pets Grid */}
+          <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5">
+            {COMPANION_PETS.map((pet, idx) => {
+              const isSelected = petIndex === idx && !petAutoRotate;
+              const isCurrent = petIndex === idx;
+              return (
+                <button
+                  key={pet.id}
+                  type="button"
+                  onClick={() => {
+                    selectPet(idx);
+                    setPetPickerOpen(false);
+                  }}
+                  className={`relative rounded-2xl p-2.5 flex flex-col items-center gap-1.5 border transition-all cursor-pointer ${
+                    isSelected
+                      ? 'bg-[#E5F7EE] border-[#18A66A] ring-2 ring-[#18A66A]/20'
+                      : isCurrent
+                        ? 'bg-[#EFF6FF] border-[#2468C9]/50'
+                        : 'bg-[#FFFDF5] border-[#E6EDF5] hover:border-[#2468C9]/40'
+                  }`}
+                >
+                  {isSelected && (
+                    <span className="absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-[#18A66A] text-white flex items-center justify-center">
+                      <Check className="w-3 h-3" strokeWidth={3} />
+                    </span>
+                  )}
+                  <div className="w-16 h-16 flex items-center justify-center">
+                    <SafeImage
+                      src={pet.src}
+                      alt={pet.name[lang]}
+                      className="w-full h-full object-contain mix-blend-multiply"
+                    />
+                  </div>
+                  <span className="text-xs font-bold text-[#172B4D] truncate w-full text-center">
+                    {pet.name[lang]}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </BottomSheet>
     </div>
   );
 }

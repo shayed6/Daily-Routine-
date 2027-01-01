@@ -686,3 +686,178 @@ export async function fetchUserXpAudit(
   }
 }
 
+// ===== CLOUD EVENTS CATALOG (PUBLIC READ, ADMIN-ONLY CREATE/UPDATE/DELETE) =====
+export interface CloudEventRecord {
+  id: string;
+  title: { bn: string; en: string };
+  description: { bn: string; en: string };
+  category: 'health' | 'focus' | 'learning' | 'community';
+  xpReward: number; // integer hundredths
+  target: number;
+  daysLeft: number;
+  durationLabel: { bn: string; en: string };
+  unit: { bn: string; en: string };
+  badgeTitle: { bn: string; en: string };
+  featured: boolean;
+  imageUrl: string;
+  createdAtMs: number | null;
+  updatedAtMs: number | null;
+}
+
+export interface SaveCloudEventInput {
+  id?: string;
+  title: { bn: string; en: string };
+  description: { bn: string; en: string };
+  category: 'health' | 'focus' | 'learning' | 'community';
+  xpReward: number; // integer hundredths
+  target: number;
+  daysLeft: number;
+  durationLabel: { bn: string; en: string };
+  unit: { bn: string; en: string };
+  badgeTitle: { bn: string; en: string };
+  featured: boolean;
+  imageUrl: string;
+}
+
+export function sanitizeBannerUrl(raw: string): string {
+  const trimmed = raw.trim().slice(0, 500);
+  if (!trimmed) return '';
+  if (/^\/src\/assets\/images\/[a-zA-Z0-9_\-.]+$/.test(trimmed)) return trimmed;
+  if (/^https:\/\/[^\s]+$/.test(trimmed)) return trimmed;
+  return '';
+}
+
+function clampText(raw: string, maxLen: number): string {
+  return raw.trim().slice(0, maxLen);
+}
+
+export async function fetchCloudEvents(): Promise<CloudEventRecord[]> {
+  const path = 'events';
+  try {
+    const q = query(collection(db, path), orderBy('updatedAt', 'desc'), limit(50));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => {
+      const data = d.data();
+      const cat = String(data.category ?? 'health');
+      const validCat: CloudEventRecord['category'] =
+        cat === 'focus' || cat === 'learning' || cat === 'community' ? cat : 'health';
+      return {
+        id: d.id,
+        title: {
+          bn: String(data.title?.bn ?? ''),
+          en: String(data.title?.en ?? ''),
+        },
+        description: {
+          bn: String(data.description?.bn ?? ''),
+          en: String(data.description?.en ?? ''),
+        },
+        category: validCat,
+        xpReward: Math.min(100000, Math.max(0, Math.round(Number(data.xpReward) || 0))),
+        target: Math.min(3650, Math.max(1, Math.round(Number(data.target) || 1))),
+        daysLeft: Math.min(3650, Math.max(0, Math.round(Number(data.daysLeft) || 0))),
+        durationLabel: {
+          bn: String(data.durationLabel?.bn ?? ''),
+          en: String(data.durationLabel?.en ?? ''),
+        },
+        unit: {
+          bn: String(data.unit?.bn ?? ''),
+          en: String(data.unit?.en ?? ''),
+        },
+        badgeTitle: {
+          bn: String(data.badgeTitle?.bn ?? ''),
+          en: String(data.badgeTitle?.en ?? ''),
+        },
+        featured: Boolean(data.featured),
+        imageUrl: sanitizeBannerUrl(String(data.imageUrl ?? '')),
+        createdAtMs: timestampToMs(data.createdAt),
+        updatedAtMs: timestampToMs(data.updatedAt),
+      };
+    });
+  } catch (error) {
+    console.warn('Could not load cloud events:', error);
+    return [];
+  }
+}
+
+export async function adminSaveEvent(input: SaveCloudEventInput): Promise<CloudEventRecord> {
+  const isUpdate = Boolean(input.id && /^[a-zA-Z0-9_-]{1,128}$/.test(input.id));
+  const eventId = isUpdate
+    ? input.id!
+    : `evt_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const path = `events/${eventId}`;
+  const ref = doc(db, 'events', eventId);
+
+  const safeTitleBn = clampText(input.title.bn || input.title.en, 120) || 'ইভেন্ট';
+  const safeTitleEn = clampText(input.title.en || input.title.bn, 120) || 'Event';
+  const safeDescBn = clampText(input.description.bn || input.description.en, 500);
+  const safeDescEn = clampText(input.description.en || input.description.bn, 500);
+  const safeDurationBn = clampText(input.durationLabel.bn || input.durationLabel.en, 40) || '৭ দিন';
+  const safeDurationEn = clampText(input.durationLabel.en || input.durationLabel.bn, 40) || '7 days';
+  const safeUnitBn = clampText(input.unit.bn || input.unit.en, 30) || 'দিন';
+  const safeUnitEn = clampText(input.unit.en || input.unit.bn, 30) || 'days';
+  const safeBadgeBn = clampText(input.badgeTitle.bn || input.badgeTitle.en, 60);
+  const safeBadgeEn = clampText(input.badgeTitle.en || input.badgeTitle.bn, 60);
+  const safeXp = Math.min(100000, Math.max(0, Math.round(input.xpReward)));
+  const safeTarget = Math.min(3650, Math.max(1, Math.round(input.target)));
+  const safeDaysLeft = Math.min(3650, Math.max(0, Math.round(input.daysLeft)));
+  const safeImageUrl = sanitizeBannerUrl(input.imageUrl);
+
+  const basePayload = {
+    title: { bn: safeTitleBn, en: safeTitleEn },
+    description: { bn: safeDescBn, en: safeDescEn },
+    category: input.category,
+    xpReward: safeXp,
+    target: safeTarget,
+    daysLeft: safeDaysLeft,
+    durationLabel: { bn: safeDurationBn, en: safeDurationEn },
+    unit: { bn: safeUnitBn, en: safeUnitEn },
+    badgeTitle: { bn: safeBadgeBn, en: safeBadgeEn },
+    featured: Boolean(input.featured),
+    imageUrl: safeImageUrl,
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    let createdAtMs: number | null = Date.now();
+    if (isUpdate) {
+      const existing = await getDoc(ref);
+      if (existing.exists()) {
+        createdAtMs = timestampToMs(existing.data().createdAt);
+        await updateDoc(ref, basePayload);
+      } else {
+        await setDoc(ref, { ...basePayload, createdAt: serverTimestamp() });
+      }
+    } else {
+      await setDoc(ref, { ...basePayload, createdAt: serverTimestamp() });
+    }
+    return {
+      id: eventId,
+      title: basePayload.title,
+      description: basePayload.description,
+      category: basePayload.category,
+      xpReward: basePayload.xpReward,
+      target: basePayload.target,
+      daysLeft: basePayload.daysLeft,
+      durationLabel: basePayload.durationLabel,
+      unit: basePayload.unit,
+      badgeTitle: basePayload.badgeTitle,
+      featured: basePayload.featured,
+      imageUrl: basePayload.imageUrl,
+      createdAtMs,
+      updatedAtMs: Date.now(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, isUpdate ? OperationType.UPDATE : OperationType.CREATE, path);
+  }
+}
+
+export async function adminDeleteEvent(eventId: string): Promise<void> {
+  const path = `events/${eventId}`;
+  try {
+    await deleteDoc(doc(db, 'events', eventId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+

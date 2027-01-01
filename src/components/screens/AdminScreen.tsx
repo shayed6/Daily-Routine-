@@ -2,18 +2,23 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   AlertCircle,
+  Award,
   BarChart3,
+  CalendarPlus,
   Check,
   Clock,
   Download,
   History,
+  Image as ImageIcon,
   Loader2,
   Pencil,
+  Plus,
   RefreshCw,
   RotateCcw,
   Search,
   ShieldAlert,
   ShieldCheck,
+  Star,
   Trash2,
   Users,
   X,
@@ -33,19 +38,27 @@ import {
   AdminUserRow,
   AdminXpDayRow,
   AdminXpEventRow,
+  CloudEventRecord,
   User,
+  adminDeleteEvent,
   adminDeleteUserCloudRecords,
+  adminSaveEvent,
   adminUpdateLeaderboardEntry,
   fetchAllLeaderboardUsers,
+  fetchCloudEvents,
   fetchUserXpAudit,
+  sanitizeBannerUrl,
 } from '../../lib/firebase';
 import {
+  ASSETS,
+  EVENT_BANNER_PRESETS,
   LEVEL_XP_STEP_HUNDREDTHS,
   Language,
   XP_SCALE,
   formatUnits,
   xpHundredthsToDisplay,
 } from '../../types/app';
+import { SafeImage } from '../ui/SafeImage';
 
 interface AdminScreenProps {
   lang: Language;
@@ -53,9 +66,11 @@ interface AdminScreenProps {
   isAdmin: boolean;
   onOpenAuthModal: () => void;
   onNotify: (msg: string) => void;
+  onEventsChanged?: () => void;
 }
 
-type AdminTab = 'overview' | 'users';
+type AdminTab = 'overview' | 'users' | 'events';
+type EventCategoryValue = 'health' | 'focus' | 'learning' | 'community';
 type UserSort = 'xp_desc' | 'recent' | 'name_asc';
 type UserFilter = 'all' | 'active_7d' | 'zero_xp';
 
@@ -92,6 +107,7 @@ export function AdminScreen({
   isAdmin,
   onOpenAuthModal,
   onNotify,
+  onEventsChanged,
 }: AdminScreenProps) {
   const isBn = lang === 'bn';
   const [activeTab, setActiveTab] = useState<AdminTab>('overview');
@@ -125,6 +141,32 @@ export function AdminScreen({
   const [auditEvents, setAuditEvents] = useState<AdminXpEventRow[]>([]);
   const [auditError, setAuditError] = useState<string | null>(null);
 
+  // Events manager state
+  const [cloudEvents, setCloudEvents] = useState<CloudEventRecord[]>([]);
+  const [eventsLoading, setEventsLoading] = useState(false);
+  const [eventModalOpen, setEventModalOpen] = useState(false);
+  const [editingEventId, setEditingEventId] = useState<string | null>(null);
+  const [evTitleBn, setEvTitleBn] = useState('');
+  const [evTitleEn, setEvTitleEn] = useState('');
+  const [evDescBn, setEvDescBn] = useState('');
+  const [evDescEn, setEvDescEn] = useState('');
+  const [evCategory, setEvCategory] = useState<EventCategoryValue>('health');
+  const [evXp, setEvXp] = useState('0.5');
+  const [evTarget, setEvTarget] = useState('7');
+  const [evDaysLeft, setEvDaysLeft] = useState('7');
+  const [evDurationBn, setEvDurationBn] = useState('৭ দিন');
+  const [evDurationEn, setEvDurationEn] = useState('7 days');
+  const [evUnitBn, setEvUnitBn] = useState('দিন');
+  const [evUnitEn, setEvUnitEn] = useState('days');
+  const [evBadgeBn, setEvBadgeBn] = useState('');
+  const [evBadgeEn, setEvBadgeEn] = useState('');
+  const [evFeatured, setEvFeatured] = useState(false);
+  const [evImageUrl, setEvImageUrl] = useState<string>(ASSETS.featuredBanner);
+  const [evBusy, setEvBusy] = useState(false);
+  const [evError, setEvError] = useState<string | null>(null);
+  const [deletingEvent, setDeletingEvent] = useState<CloudEventRecord | null>(null);
+  const [deleteEvBusy, setDeleteEvBusy] = useState(false);
+
   const loadUsers = useCallback(async () => {
     if (!isAdmin) return;
     setLoading(true);
@@ -144,13 +186,170 @@ export function AdminScreen({
     }
   }, [isAdmin, isBn]);
 
+  const loadEvents = useCallback(async () => {
+    if (!isAdmin) return;
+    setEventsLoading(true);
+    try {
+      const list = await fetchCloudEvents();
+      setCloudEvents(list);
+    } catch (err) {
+      console.error('Admin load events failed:', err);
+    } finally {
+      setEventsLoading(false);
+    }
+  }, [isAdmin]);
+
   useEffect(() => {
     if (isAdmin) {
       void loadUsers();
+      void loadEvents();
     } else {
       setUsers([]);
+      setCloudEvents([]);
     }
-  }, [isAdmin, loadUsers]);
+  }, [isAdmin, loadUsers, loadEvents]);
+
+  const openCreateEvent = () => {
+    setEditingEventId(null);
+    setEvTitleBn('');
+    setEvTitleEn('');
+    setEvDescBn('');
+    setEvDescEn('');
+    setEvCategory('health');
+    setEvXp('0.5');
+    setEvTarget('7');
+    setEvDaysLeft('7');
+    setEvDurationBn('৭ দিন');
+    setEvDurationEn('7 days');
+    setEvUnitBn('দিন');
+    setEvUnitEn('days');
+    setEvBadgeBn('');
+    setEvBadgeEn('');
+    setEvFeatured(false);
+    setEvImageUrl(ASSETS.featuredBanner);
+    setEvError(null);
+    setEventModalOpen(true);
+  };
+
+  const openEditEvent = (ev: CloudEventRecord) => {
+    setEditingEventId(ev.id);
+    setEvTitleBn(ev.title.bn);
+    setEvTitleEn(ev.title.en);
+    setEvDescBn(ev.description.bn);
+    setEvDescEn(ev.description.en);
+    setEvCategory(ev.category);
+    setEvXp(formatUnits(ev.xpReward));
+    setEvTarget(String(ev.target));
+    setEvDaysLeft(String(ev.daysLeft));
+    setEvDurationBn(ev.durationLabel.bn);
+    setEvDurationEn(ev.durationLabel.en);
+    setEvUnitBn(ev.unit.bn);
+    setEvUnitEn(ev.unit.en);
+    setEvBadgeBn(ev.badgeTitle.bn);
+    setEvBadgeEn(ev.badgeTitle.en);
+    setEvFeatured(ev.featured);
+    setEvImageUrl(ev.imageUrl || ASSETS.featuredBanner);
+    setEvError(null);
+    setEventModalOpen(true);
+  };
+
+  const handleSaveEvent = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setEvError(null);
+    const titleBn = evTitleBn.trim() || evTitleEn.trim();
+    const titleEn = evTitleEn.trim() || evTitleBn.trim();
+    if (!titleBn || !titleEn) {
+      setEvError(isBn ? 'ইভেন্টের শিরোনাম লিখুন।' : 'Please enter an event title.');
+      return;
+    }
+    const parsedXp = Number(evXp);
+    if (!Number.isFinite(parsedXp) || parsedXp < 0 || parsedXp > 1000) {
+      setEvError(
+        isBn ? 'সঠিক XP মান দিন (০ থেকে ১০০০)।' : 'Enter a valid XP reward between 0 and 1000.'
+      );
+      return;
+    }
+    const parsedTarget = Math.max(1, Math.min(3650, Math.round(Number(evTarget) || 1)));
+    const parsedDays = Math.max(0, Math.min(3650, Math.round(Number(evDaysLeft) || 0)));
+    const rawUrl = evImageUrl.trim();
+    const safeUrl = sanitizeBannerUrl(rawUrl);
+    if (rawUrl && !safeUrl) {
+      setEvError(
+        isBn
+          ? 'ব্যানার লিংক অবশ্যই https:// দিয়ে শুরু হতে হবে অথবা নিচের প্রিসেট থেকে বাছুন।'
+          : 'Banner URL must start with https:// or be selected from the presets below.'
+      );
+      return;
+    }
+
+    setEvBusy(true);
+    try {
+      const saved = await adminSaveEvent({
+        id: editingEventId ?? undefined,
+        title: { bn: titleBn, en: titleEn },
+        description: { bn: evDescBn.trim(), en: evDescEn.trim() },
+        category: evCategory,
+        xpReward: Math.round(parsedXp * XP_SCALE),
+        target: parsedTarget,
+        daysLeft: parsedDays,
+        durationLabel: {
+          bn: evDurationBn.trim() || `${parsedDays} দিন`,
+          en: evDurationEn.trim() || `${parsedDays} days`,
+        },
+        unit: {
+          bn: evUnitBn.trim() || 'দিন',
+          en: evUnitEn.trim() || 'days',
+        },
+        badgeTitle: {
+          bn: evBadgeBn.trim(),
+          en: evBadgeEn.trim(),
+        },
+        featured: evFeatured,
+        imageUrl: safeUrl,
+      });
+      setCloudEvents((prev) => {
+        const filtered = prev.filter((item) => item.id !== saved.id);
+        return [saved, ...filtered];
+      });
+      setEventModalOpen(false);
+      onEventsChanged?.();
+      onNotify(
+        isBn
+          ? editingEventId
+            ? 'ইভেন্ট আপডেট হয়েছে'
+            : 'নতুন ইভেন্ট যুক্ত হয়েছে'
+          : editingEventId
+            ? 'Event updated'
+            : 'Event published'
+      );
+    } catch (err) {
+      console.error('Admin save event failed:', err);
+      setEvError(
+        isBn
+          ? 'ইভেন্ট সেভ করা যায়নি। Firestore Rules ডিপ্লয় করা আছে কিনা ও আপনার এডমিন অনুমতি যাচাই করুন।'
+          : 'Could not save event. Confirm Firestore rules are deployed and admin account is verified.'
+      );
+    } finally {
+      setEvBusy(false);
+    }
+  };
+
+  const handleConfirmDeleteEvent = async () => {
+    if (!deletingEvent) return;
+    setDeleteEvBusy(true);
+    try {
+      await adminDeleteEvent(deletingEvent.id);
+      setCloudEvents((prev) => prev.filter((ev) => ev.id !== deletingEvent.id));
+      setDeletingEvent(null);
+      onEventsChanged?.();
+      onNotify(isBn ? 'ইভেন্ট মুছে ফেলা হয়েছে' : 'Event deleted');
+    } catch (err) {
+      console.error('Admin delete event failed:', err);
+      onNotify(isBn ? 'ইভেন্ট মুছে ফেলা যায়নি।' : 'Could not delete event.');
+    } finally {
+      setDeleteEvBusy(false);
+    }
+  };
 
   const metrics = useMemo(() => {
     const now = Date.now();
@@ -446,11 +645,11 @@ export function AdminScreen({
       </section>
 
       {/* Section Switcher Tabs */}
-      <div className="inline-flex p-1 bg-white border border-[#E6EDF5] rounded-2xl shadow-xs">
+      <div className="flex flex-wrap gap-1 p-1 bg-white border border-[#E6EDF5] rounded-2xl shadow-xs w-fit max-w-full">
         <button
           type="button"
           onClick={() => setActiveTab('overview')}
-          className={`min-h-[40px] px-4 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center gap-2 transition-colors cursor-pointer ${
+          className={`min-h-[40px] px-3.5 sm:px-4 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap ${
             activeTab === 'overview'
               ? 'bg-[#123B70] text-white'
               : 'text-[#4A5568] hover:text-[#123B70]'
@@ -462,7 +661,7 @@ export function AdminScreen({
         <button
           type="button"
           onClick={() => setActiveTab('users')}
-          className={`min-h-[40px] px-4 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center gap-2 transition-colors cursor-pointer ${
+          className={`min-h-[40px] px-3.5 sm:px-4 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap ${
             activeTab === 'users'
               ? 'bg-[#123B70] text-white'
               : 'text-[#4A5568] hover:text-[#123B70]'
@@ -470,8 +669,20 @@ export function AdminScreen({
         >
           <Users className="w-4 h-4" />
           <span>
-            {isBn ? `সদস্য ও মডারেশন (${metrics.totalUsers})` : `Users & Moderation (${metrics.totalUsers})`}
+            {isBn ? `সদস্য ও মডারেশন (${metrics.totalUsers})` : `Users (${metrics.totalUsers})`}
           </span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('events')}
+          className={`min-h-[40px] px-3.5 sm:px-4 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap ${
+            activeTab === 'events'
+              ? 'bg-[#18A66A] text-white'
+              : 'text-[#4A5568] hover:text-[#123B70]'
+          }`}
+        >
+          <CalendarPlus className="w-4 h-4" />
+          <span>{isBn ? `ইভেন্ট (${cloudEvents.length})` : `Events (${cloudEvents.length})`}</span>
         </button>
       </div>
 
@@ -777,6 +988,151 @@ export function AdminScreen({
         </section>
       )}
 
+      {/* TAB 3: Events Manager (Add / Edit / Delete with XP & Banner) */}
+      {activeTab === 'events' && (
+        <section className="space-y-4">
+          <div className="surface-card rounded-3xl p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-base font-bold text-[#172B4D]">
+                {isBn ? 'ইভেন্ট ও চ্যালেঞ্জ ব্যবস্থাপনা' : 'Events & Challenges Manager'}
+              </h3>
+              <p className="text-xs text-[#718096] mt-0.5">
+                {isBn
+                  ? 'XP, ব্যানার ছবি, শিরোনাম ও সময়সীমাসহ নতুন ইভেন্ট যোগ করুন — সব ব্যবহারকারীর Events ট্যাবে দেখা যাবে।'
+                  : 'Create events with custom XP, banner images, titles, and duration — synced live to everyone’s Events tab.'}
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={eventsLoading}
+                onClick={() => void loadEvents()}
+                className="min-h-[40px] px-3 rounded-xl bg-[#F5F8FC] hover:bg-[#EAF1FA] text-[#123B70] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${eventsLoading ? 'animate-spin' : ''}`} />
+                <span>{isBn ? 'রিফ্রেশ' : 'Refresh'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={openCreateEvent}
+                className="min-h-[40px] px-4 rounded-xl bg-[#18A66A] hover:bg-[#148E5B] text-white text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 shadow-sm cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>{isBn ? 'নতুন ইভেন্ট' : 'Add Event'}</span>
+              </button>
+            </div>
+          </div>
+
+          {eventsLoading && cloudEvents.length === 0 ? (
+            <div className="surface-card rounded-3xl py-12 flex items-center justify-center gap-2 text-sm text-[#718096]">
+              <Loader2 className="w-4 h-4 animate-spin" />
+              <span>{isBn ? 'ইভেন্ট লোড হচ্ছে...' : 'Loading events...'}</span>
+            </div>
+          ) : cloudEvents.length === 0 ? (
+            <div className="surface-card rounded-3xl py-12 px-5 text-center space-y-3">
+              <div className="w-12 h-12 rounded-2xl bg-[#E9F8F1] text-[#18A66A] mx-auto flex items-center justify-center">
+                <CalendarPlus className="w-6 h-6" />
+              </div>
+              <div className="text-sm font-bold text-[#172B4D]">
+                {isBn ? 'এখনো কোনো ক্লাউড ইভেন্ট যোগ করা হয়নি' : 'No cloud events created yet'}
+              </div>
+              <p className="text-xs text-[#718096] max-w-sm mx-auto">
+                {isBn
+                  ? 'নতুন ইভেন্ট বাটনে ক্লিক করে ব্যানার ও XP সহ প্রথম ইভেন্ট প্রকাশ করুন।'
+                  : 'Click Add Event to publish your first event with XP reward and banner image.'}
+              </p>
+              <button
+                type="button"
+                onClick={openCreateEvent}
+                className="min-h-[42px] px-5 rounded-xl bg-[#18A66A] hover:bg-[#148E5B] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>{isBn ? 'নতুন ইভেন্ট যোগ করুন' : 'Create First Event'}</span>
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {cloudEvents.map((ev) => {
+                const preset = EVENT_BANNER_PRESETS.find((p) => p.src === ev.imageUrl);
+                return (
+                  <div
+                    key={ev.id}
+                    className="surface-card rounded-3xl overflow-hidden flex flex-col justify-between"
+                  >
+                    <div className="relative h-36 bg-[#123B70] overflow-hidden">
+                      <SafeImage
+                        src={ev.imageUrl || ASSETS.featuredBanner}
+                        alt={ev.title[lang]}
+                        className={`w-full h-full object-cover ${
+                          preset?.cropBorder ? 'scale-[1.08]' : ''
+                        }`}
+                      />
+                      <div className="absolute inset-0 bg-gradient-to-t from-[#0F2442]/80 via-transparent to-transparent" />
+                      <div className="absolute top-2.5 left-3 right-3 flex items-center justify-between gap-2">
+                        <span className="px-2.5 py-1 rounded-full bg-white/90 text-[#123B70] text-[10px] font-bold uppercase tracking-wide">
+                          {ev.category}
+                        </span>
+                        {ev.featured && (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#F59E0B] text-[#172B4D] text-[10px] font-extrabold">
+                            <Star className="w-3 h-3 fill-current" />
+                            <span>{isBn ? 'ফিচার্ড' : 'Featured'}</span>
+                          </span>
+                        )}
+                      </div>
+                      <div className="absolute bottom-2.5 left-3 right-3 flex items-center justify-between gap-2 text-white">
+                        <span className="inline-flex items-center gap-1 text-xs font-extrabold bg-[#18A66A] px-2.5 py-1 rounded-full tabular-nums">
+                          <Award className="w-3.5 h-3.5" />
+                          +{formatUnits(ev.xpReward)} XP
+                        </span>
+                        <span className="text-[11px] font-semibold text-white/90 tabular-nums">
+                          {ev.target} {ev.unit[lang]} · {ev.daysLeft}{' '}
+                          {isBn ? 'দিন বাকি' : 'days left'}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="p-4 flex-1 flex flex-col justify-between gap-3">
+                      <div className="min-w-0">
+                        <h4 className="text-sm sm:text-base font-bold text-[#172B4D] truncate">
+                          {ev.title[lang]}
+                        </h4>
+                        <p className="text-xs text-[#718096] mt-1 line-clamp-2 leading-relaxed">
+                          {ev.description[lang] || '—'}
+                        </p>
+                      </div>
+
+                      <div className="pt-3 border-t border-[#EEF2F7] flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-semibold text-[#123B70] truncate">
+                          {ev.badgeTitle[lang] || ev.durationLabel[lang]}
+                        </span>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => openEditEvent(ev)}
+                            className="min-h-[34px] px-3 rounded-lg bg-[#E9F8F1] hover:bg-[#D1F2E3] text-[#0F764B] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                            <span>{isBn ? 'এডিট' : 'Edit'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDeletingEvent(ev)}
+                            className="min-h-[34px] px-3 rounded-lg bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#B91C1C] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>{isBn ? 'মুছুন' : 'Delete'}</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
+
       {/* Edit Member Modal */}
       {editingUser && (
         <div
@@ -1046,6 +1402,415 @@ export function AdminScreen({
                   </div>
                 </>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Add / Edit Event Modal */}
+      {eventModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#0F2442]/45 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+        >
+          <form
+            onSubmit={handleSaveEvent}
+            className="w-full max-w-2xl max-h-[90vh] bg-white rounded-3xl shadow-2xl border border-[#E6EDF5] flex flex-col overflow-hidden"
+          >
+            <div className="px-6 py-4 border-b border-[#EEF2F7] flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="text-lg font-bold text-[#123B70]">
+                  {editingEventId
+                    ? isBn
+                      ? 'ইভেন্ট সম্পাদনা করুন'
+                      : 'Edit Event'
+                    : isBn
+                      ? 'নতুন ইভেন্ট যোগ করুন'
+                      : 'Add New Event'}
+                </h3>
+                <p className="text-xs text-[#718096] mt-0.5">
+                  {isBn
+                    ? 'XP, ব্যানার, শিরোনাম ও সময়সীমা নির্ধারণ করুন'
+                    : 'Configure XP reward, banner image, titles, and duration'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEventModalOpen(false)}
+                className="p-1.5 rounded-xl text-[#718096] hover:bg-[#F5F8FC] cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-5 sm:p-6 overflow-y-auto space-y-4">
+              {/* Live Banner Preview */}
+              <div className="relative h-36 sm:h-40 rounded-2xl overflow-hidden bg-[#123B70] border border-[#E6EDF5]">
+                {sanitizeBannerUrl(evImageUrl) ? (
+                  <SafeImage
+                    src={sanitizeBannerUrl(evImageUrl)}
+                    alt="Event banner preview"
+                    className={`w-full h-full object-cover ${
+                      EVENT_BANNER_PRESETS.some(
+                        (p) => p.src === evImageUrl && p.cropBorder
+                      )
+                        ? 'scale-[1.08]'
+                        : ''
+                    }`}
+                  />
+                ) : (
+                  <div className="w-full h-full flex flex-col items-center justify-center text-white/70 gap-1">
+                    <ImageIcon className="w-6 h-6" />
+                    <span className="text-xs">{isBn ? 'ব্যানার প্রিভিউ' : 'Banner preview'}</span>
+                  </div>
+                )}
+                <div className="absolute inset-0 bg-gradient-to-t from-[#0D2545]/85 via-[#0D2545]/25 to-transparent" />
+                <div className="absolute bottom-3 left-4 right-4 text-white">
+                  <div className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#18A66A] text-[11px] font-bold tabular-nums mb-1">
+                    <Award className="w-3 h-3" />+{evXp || '0'} XP
+                  </div>
+                  <div className="text-base font-extrabold truncate">
+                    {(isBn ? evTitleBn || evTitleEn : evTitleEn || evTitleBn) ||
+                      (isBn ? 'ইভেন্টের শিরোনাম' : 'Event Title')}
+                  </div>
+                </div>
+              </div>
+
+              {/* Banner Preset Picker */}
+              <div>
+                <label className="block text-xs font-bold text-[#172B4D] mb-2">
+                  {isBn ? 'ব্যানার ছবি নির্বাচন করুন' : 'Choose Event Banner'}
+                </label>
+                <div className="grid grid-cols-4 sm:grid-cols-7 gap-2">
+                  {EVENT_BANNER_PRESETS.map((preset) => {
+                    const active = evImageUrl === preset.src;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => setEvImageUrl(preset.src)}
+                        className={`relative aspect-video rounded-xl overflow-hidden border-2 transition-all cursor-pointer ${
+                          active
+                            ? 'border-[#18A66A] ring-2 ring-[#18A66A]/25'
+                            : 'border-[#E6EDF5] hover:border-[#2468C9]/50'
+                        }`}
+                        title={preset.label[lang]}
+                      >
+                        <SafeImage
+                          src={preset.src}
+                          alt={preset.label[lang]}
+                          className={`w-full h-full object-cover ${
+                            preset.cropBorder ? 'scale-[1.1]' : ''
+                          }`}
+                        />
+                        {active && (
+                          <span className="absolute top-1 right-1 w-4 h-4 rounded-full bg-[#18A66A] text-white flex items-center justify-center">
+                            <Check className="w-2.5 h-2.5" strokeWidth={3} />
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+                <input
+                  type="url"
+                  value={evImageUrl}
+                  onChange={(e) => setEvImageUrl(e.target.value)}
+                  placeholder={
+                    isBn
+                      ? 'অথবা কাস্টম ব্যানার লিংক (https://...)'
+                      : 'Or paste a custom banner URL (https://...)'
+                  }
+                  className="mt-2 w-full min-h-[40px] px-3 rounded-xl border border-[#CBD5E1] text-xs text-[#172B4D] focus:outline-none focus:ring-2 focus:ring-[#2468C9]/25 focus:border-[#2468C9]"
+                />
+              </div>
+
+              {/* Titles */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-[#172B4D] mb-1">
+                    {isBn ? 'শিরোনাম (বাংলা) *' : 'Title (Bangla) *'}
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={120}
+                    value={evTitleBn}
+                    onChange={(e) => setEvTitleBn(e.target.value)}
+                    placeholder={isBn ? 'যেমন: ৭ দিনের সকালের দৌড়' : 'e.g. ৭ দিনের সকালের দৌড়'}
+                    className="w-full min-h-[40px] px-3 rounded-xl border border-[#CBD5E1] text-sm focus:outline-none focus:border-[#2468C9]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#172B4D] mb-1">
+                    {isBn ? 'শিরোনাম (English)' : 'Title (English) *'}
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={120}
+                    value={evTitleEn}
+                    onChange={(e) => setEvTitleEn(e.target.value)}
+                    placeholder="e.g. 7-Day Morning Run"
+                    className="w-full min-h-[40px] px-3 rounded-xl border border-[#CBD5E1] text-sm focus:outline-none focus:border-[#2468C9]"
+                  />
+                </div>
+              </div>
+
+              {/* Descriptions */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-[#172B4D] mb-1">
+                    {isBn ? 'বিবরণ (বাংলা)' : 'Description (Bangla)'}
+                  </label>
+                  <textarea
+                    rows={2}
+                    maxLength={500}
+                    value={evDescBn}
+                    onChange={(e) => setEvDescBn(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-[#CBD5E1] text-xs sm:text-sm focus:outline-none focus:border-[#2468C9]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#172B4D] mb-1">
+                    {isBn ? 'বিবরণ (English)' : 'Description (English)'}
+                  </label>
+                  <textarea
+                    rows={2}
+                    maxLength={500}
+                    value={evDescEn}
+                    onChange={(e) => setEvDescEn(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-[#CBD5E1] text-xs sm:text-sm focus:outline-none focus:border-[#2468C9]"
+                  />
+                </div>
+              </div>
+
+              {/* Category, XP Reward, Target, Days Left */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-[#172B4D] mb-1">
+                    {isBn ? 'ক্যাটাগরি' : 'Category'}
+                  </label>
+                  <select
+                    value={evCategory}
+                    onChange={(e) => setEvCategory(e.target.value as EventCategoryValue)}
+                    className="w-full min-h-[40px] px-2.5 rounded-xl border border-[#CBD5E1] bg-white text-xs sm:text-sm"
+                  >
+                    <option value="health">{isBn ? 'স্বাস্থ্য' : 'Health'}</option>
+                    <option value="focus">{isBn ? 'ফোকাস' : 'Focus'}</option>
+                    <option value="learning">{isBn ? 'শেখা' : 'Learning'}</option>
+                    <option value="community">{isBn ? 'কমিউনিটি' : 'Community'}</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#172B4D] mb-1">
+                    {isBn ? 'XP রিওয়ার্ড' : 'XP Reward'}
+                  </label>
+                  <input
+                    type="number"
+                    step="0.25"
+                    min="0"
+                    max="1000"
+                    value={evXp}
+                    onChange={(e) => setEvXp(e.target.value)}
+                    className="w-full min-h-[40px] px-3 rounded-xl border border-[#CBD5E1] text-sm tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#172B4D] mb-1">
+                    {isBn ? 'টার্গেট সংখ্যা' : 'Target Count'}
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    max="3650"
+                    value={evTarget}
+                    onChange={(e) => setEvTarget(e.target.value)}
+                    className="w-full min-h-[40px] px-3 rounded-xl border border-[#CBD5E1] text-sm tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#172B4D] mb-1">
+                    {isBn ? 'দিন বাকি' : 'Days Left'}
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    max="3650"
+                    value={evDaysLeft}
+                    onChange={(e) => setEvDaysLeft(e.target.value)}
+                    className="w-full min-h-[40px] px-3 rounded-xl border border-[#CBD5E1] text-sm tabular-nums"
+                  />
+                </div>
+              </div>
+
+              {/* Duration & Unit */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-[#172B4D] mb-1">
+                    {isBn ? 'সময়কাল (বাংলা)' : 'Duration (BN)'}
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={40}
+                    value={evDurationBn}
+                    onChange={(e) => setEvDurationBn(e.target.value)}
+                    className="w-full min-h-[40px] px-3 rounded-xl border border-[#CBD5E1] text-xs sm:text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#172B4D] mb-1">
+                    {isBn ? 'সময়কাল (EN)' : 'Duration (EN)'}
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={40}
+                    value={evDurationEn}
+                    onChange={(e) => setEvDurationEn(e.target.value)}
+                    className="w-full min-h-[40px] px-3 rounded-xl border border-[#CBD5E1] text-xs sm:text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#172B4D] mb-1">
+                    {isBn ? 'একক (বাংলা)' : 'Unit (BN)'}
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={30}
+                    value={evUnitBn}
+                    onChange={(e) => setEvUnitBn(e.target.value)}
+                    className="w-full min-h-[40px] px-3 rounded-xl border border-[#CBD5E1] text-xs sm:text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#172B4D] mb-1">
+                    {isBn ? 'একক (EN)' : 'Unit (EN)'}
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={30}
+                    value={evUnitEn}
+                    onChange={(e) => setEvUnitEn(e.target.value)}
+                    className="w-full min-h-[40px] px-3 rounded-xl border border-[#CBD5E1] text-xs sm:text-sm"
+                  />
+                </div>
+              </div>
+
+              {/* Badge Title & Featured Toggle */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-[#172B4D] mb-1">
+                    {isBn ? 'ব্যাজের নাম (বাংলা)' : 'Badge Title (BN)'}
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={60}
+                    value={evBadgeBn}
+                    onChange={(e) => setEvBadgeBn(e.target.value)}
+                    placeholder={isBn ? 'যেমন: ভোরের পথিক' : 'e.g. ভোরের পথিক'}
+                    className="w-full min-h-[40px] px-3 rounded-xl border border-[#CBD5E1] text-xs sm:text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#172B4D] mb-1">
+                    {isBn ? 'ব্যাজের নাম (EN)' : 'Badge Title (EN)'}
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={60}
+                    value={evBadgeEn}
+                    onChange={(e) => setEvBadgeEn(e.target.value)}
+                    placeholder="e.g. Dawn Runner"
+                    className="w-full min-h-[40px] px-3 rounded-xl border border-[#CBD5E1] text-xs sm:text-sm"
+                  />
+                </div>
+              </div>
+
+              <label className="flex items-center gap-2.5 p-3 rounded-xl bg-[#FFFBEB] border border-[#FDE68A] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={evFeatured}
+                  onChange={(e) => setEvFeatured(e.target.checked)}
+                  className="w-4 h-4 accent-[#D97706]"
+                />
+                <span className="text-xs sm:text-sm font-semibold text-[#92400E]">
+                  {isBn
+                    ? 'ফিচার্ড ব্যানার হিসেবে Events পেজের সবার উপরে দেখান'
+                    : 'Show as the featured hero banner at the top of Events'}
+                </span>
+              </label>
+
+              {evError && (
+                <div className="rounded-xl bg-[#FEF2F2] border border-[#FECACA] px-3 py-2 flex items-start gap-2 text-xs text-[#B91C1C]">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{evError}</span>
+                </div>
+              )}
+            </div>
+
+            <div className="px-6 py-4 border-t border-[#EEF2F7] flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={evBusy}
+                onClick={() => setEventModalOpen(false)}
+                className="min-h-[42px] px-4 rounded-xl bg-[#F5F8FC] text-[#4A5568] text-sm font-semibold cursor-pointer"
+              >
+                {isBn ? 'বাতিল' : 'Cancel'}
+              </button>
+              <button
+                type="submit"
+                disabled={evBusy}
+                className="min-h-[42px] px-5 rounded-xl bg-[#18A66A] hover:bg-[#148E5B] text-white text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+              >
+                {evBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
+                <span>
+                  {editingEventId
+                    ? isBn
+                      ? 'আপডেট করুন'
+                      : 'Save Changes'
+                    : isBn
+                      ? 'প্রকাশ করুন'
+                      : 'Publish Event'}
+                </span>
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Delete Event Confirm Modal */}
+      {deletingEvent && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#0F2442]/45 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-md bg-white rounded-3xl shadow-2xl border border-[#E6EDF5] p-6 space-y-4">
+            <h3 className="text-lg font-bold text-[#B91C1C]">
+              {isBn ? 'ইভেন্ট মুছে ফেলবেন?' : 'Delete this event?'}
+            </h3>
+            <p className="text-sm text-[#4A5568] leading-relaxed">
+              {isBn
+                ? `"${deletingEvent.title.bn}" ক্লাউড থেকে স্থায়ীভাবে মুছে যাবে।`
+                : `"${deletingEvent.title.en}" will be permanently removed from Firestore.`}
+            </p>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={deleteEvBusy}
+                onClick={() => setDeletingEvent(null)}
+                className="min-h-[40px] px-4 rounded-xl bg-[#F5F8FC] text-[#4A5568] text-sm font-semibold cursor-pointer"
+              >
+                {isBn ? 'বাতিল' : 'Cancel'}
+              </button>
+              <button
+                type="button"
+                disabled={deleteEvBusy}
+                onClick={() => void handleConfirmDeleteEvent()}
+                className="min-h-[40px] px-4 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] text-white text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+              >
+                {deleteEvBusy && <Loader2 className="w-4 h-4 animate-spin" />}
+                <span>{isBn ? 'মুছে ফেলুন' : 'Delete'}</span>
+              </button>
             </div>
           </div>
         </div>

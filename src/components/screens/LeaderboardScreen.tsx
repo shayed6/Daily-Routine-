@@ -22,6 +22,20 @@ interface LeaderboardScreenProps {
   onResendVerification: () => Promise<void>;
 }
 
+const SAMPLE_LEADERBOARD_ENTRIES: Array<{
+  id: string;
+  name: { bn: string; en: string };
+  totalXpEarned: number;
+}> = [
+  { id: 'sample-1', name: { bn: 'তানভীর আহমেদ', en: 'Tanvir Ahmed' }, totalXpEarned: 18550 },
+  { id: 'sample-2', name: { bn: 'নুসরাত জাহান', en: 'Nusrat Jahan' }, totalXpEarned: 14225 },
+  { id: 'sample-3', name: { bn: 'রাফি হাসান', en: 'Rafi Hasan' }, totalXpEarned: 9850 },
+  { id: 'sample-4', name: { bn: 'সাদিয়া ইসলাম', en: 'Sadia Islam' }, totalXpEarned: 6400 },
+  { id: 'sample-5', name: { bn: 'আরিফ রহমান', en: 'Arif Rahman' }, totalXpEarned: 3275 },
+];
+
+type DisplayLeaderboardRow = LeaderboardRow & { isSample?: boolean };
+
 export function LeaderboardScreen({
   lang,
   user,
@@ -66,6 +80,23 @@ export function LeaderboardScreen({
       setMyRank(null);
     }
   }, [user, loadLeaderboard]);
+
+  const sampleNeeded = Math.max(0, 5 - rows.length);
+  const hasSampleRows = sampleNeeded > 0;
+  const displayRows: DisplayLeaderboardRow[] = hasSampleRows
+    ? [
+        ...rows.map((r) => ({ ...r, isSample: false })),
+        ...SAMPLE_LEADERBOARD_ENTRIES.slice(0, sampleNeeded).map((s) => ({
+          uid: s.id,
+          displayName: s.name[lang],
+          totalXpEarned: s.totalXpEarned,
+          rank: 0,
+          isSample: true,
+        })),
+      ]
+        .sort((a, b) => b.totalXpEarned - a.totalXpEarned)
+        .map((r, idx) => ({ ...r, rank: idx + 1 }))
+    : rows.map((r) => ({ ...r, isSample: false }));
 
   if (!user) {
     return (
@@ -211,6 +242,14 @@ export function LeaderboardScreen({
           </button>
         </div>
 
+        {hasSampleRows && !loading && !error && (
+          <div className="px-5 py-2.5 bg-[#EFF6FF] border-b border-[#DBEAFE] text-[11px] sm:text-xs text-[#1E40AF] leading-relaxed">
+            {isBn
+              ? `প্রিভিউ মোড: রিয়েল সদস্য সংখ্যা ৫ জন না হওয়া পর্যন্ত ${sampleNeeded}টি নমুনা এন্ট্রি দেখানো হচ্ছে। আসল সদস্যদের ডেটা এলে নমুনাগুলো স্বয়ংক্রিয়ভাবে বাদ হয়ে যাবে।`
+              : `Preview mode: showing ${sampleNeeded} sample ${sampleNeeded === 1 ? 'entry' : 'entries'} until 5 real members join. Sample entries are automatically replaced as real data arrives.`}
+          </div>
+        )}
+
         {loading && rows.length === 0 ? (
           <div className="py-12 flex items-center justify-center gap-2 text-sm text-[#718096]">
             <Loader2 className="w-4 h-4 animate-spin" />
@@ -221,22 +260,20 @@ export function LeaderboardScreen({
             <AlertCircle className="w-4 h-4 shrink-0" />
             <span>{error}</span>
           </div>
-        ) : rows.length === 0 ? (
-          <div className="py-12 px-5 text-center text-sm text-[#718096]">
-            {isBn
-              ? 'এখনো লিডারবোর্ডে কোনো সদস্য নেই। ভেরিফাই করে প্রথম XP অর্জন করুন!'
-              : 'No leaderboard entries yet. Verify your email and earn the first XP!'}
-          </div>
         ) : (
           <div className="divide-y divide-[#EEF2F7]">
-            {rows.map((row) => {
-              const isMe = row.uid === user.uid;
+            {displayRows.map((row) => {
+              const isMe = !row.isSample && row.uid === user.uid;
               const rowLevel = Math.floor(row.totalXpEarned / LEVEL_XP_STEP_HUNDREDTHS) + 1;
               return (
                 <div
                   key={row.uid}
                   className={`px-5 py-3.5 flex items-center justify-between gap-3 transition-colors ${
-                    isMe ? 'bg-[#ECFDF5]' : 'hover:bg-[#FAFCFF]'
+                    isMe
+                      ? 'bg-[#ECFDF5]'
+                      : row.isSample
+                        ? 'bg-[#FAFCFF]/70'
+                        : 'hover:bg-[#FAFCFF]'
                   }`}
                 >
                   <div className="flex items-center gap-3 min-w-0">
@@ -265,6 +302,11 @@ export function LeaderboardScreen({
                         {isMe && (
                           <span className="text-[11px] font-bold text-[#18A66A] shrink-0">
                             ({isBn ? 'আপনি' : 'You'})
+                          </span>
+                        )}
+                        {row.isSample && (
+                          <span className="px-1.5 py-0.5 rounded bg-[#E2E8F0] text-[#475569] text-[10px] font-semibold shrink-0">
+                            {isBn ? 'নমুনা' : 'Sample'}
                           </span>
                         )}
                       </div>

@@ -338,5 +338,84 @@ service cloud.firestore {
         && isValidId(eventId)
         && (isAdmin() || (isOwner(userId) && !existsAfter(/databases/$(database)/documents/leaderboard/$(userId))));
     }
+
+    function isValidBilingualPair(pair, minLen, maxLen) {
+      return pair is map
+        && pair.keys().hasAll(['bn', 'en'])
+        && pair.keys().hasOnly(['bn', 'en'])
+        && pair.bn is string && pair.bn.size() >= minLen && pair.bn.size() <= maxLen
+        && pair.en is string && pair.en.size() >= minLen && pair.en.size() <= maxLen;
+    }
+
+    function isSafeBannerUrl(url) {
+      return url is string
+        && url.size() <= 500
+        && (url == '' || url.matches('^/src/assets/images/[a-zA-Z0-9_\\-\\.]+$') || url.matches('^https://[^\\s]+$'));
+    }
+
+    function isValidEvent(data) {
+      return data.keys().hasAll([
+          'title',
+          'description',
+          'category',
+          'xpReward',
+          'target',
+          'daysLeft',
+          'durationLabel',
+          'unit',
+          'badgeTitle',
+          'featured',
+          'imageUrl',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'title',
+          'description',
+          'category',
+          'xpReward',
+          'target',
+          'daysLeft',
+          'durationLabel',
+          'unit',
+          'badgeTitle',
+          'featured',
+          'imageUrl',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidBilingualPair(data.title, 1, 120)
+        && isValidBilingualPair(data.description, 0, 500)
+        && data.category is string && data.category in ['health', 'focus', 'learning', 'community']
+        && data.xpReward is int && data.xpReward >= 0 && data.xpReward <= 100000
+        && data.target is int && data.target >= 1 && data.target <= 3650
+        && data.daysLeft is int && data.daysLeft >= 0 && data.daysLeft <= 3650
+        && isValidBilingualPair(data.durationLabel, 1, 40)
+        && isValidBilingualPair(data.unit, 1, 30)
+        && isValidBilingualPair(data.badgeTitle, 0, 60)
+        && data.featured is bool
+        && isSafeBannerUrl(data.imageUrl)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // 4. Public read-only Events Catalog (writes restricted strictly to verified admin shayedafride@gmail.com)
+    match /events/{eventId} {
+      allow get, list: if true;
+
+      allow create: if isAdmin()
+        && isValidId(eventId)
+        && isValidEvent(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidId(eventId)
+        && isValidEvent(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isAdmin() && isValidId(eventId);
+    }
   }
 }

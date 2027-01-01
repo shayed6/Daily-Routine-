@@ -125,6 +125,79 @@
         "xpAmount",
         "createdAt"
       ]
+    },
+    "EventCatalogItem": {
+      "title": "EventCatalogItem",
+      "description": "Public read-only event/challenge catalog managed strictly by the verified admin (shayedafride@gmail.com). Stores bilingual titles, descriptions, XP reward display value (integer hundredths), duration, target, badge title, featured toggle, and banner URL.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "object",
+          "properties": {
+            "bn": { "type": "string", "minLength": 1, "maxLength": 120 },
+            "en": { "type": "string", "minLength": 1, "maxLength": 120 }
+          },
+          "required": ["bn", "en"]
+        },
+        "description": {
+          "type": "object",
+          "properties": {
+            "bn": { "type": "string", "maxLength": 500 },
+            "en": { "type": "string", "maxLength": 500 }
+          },
+          "required": ["bn", "en"]
+        },
+        "category": {
+          "type": "string",
+          "enum": ["health", "focus", "learning", "community"]
+        },
+        "xpReward": { "type": "number" },
+        "target": { "type": "number" },
+        "daysLeft": { "type": "number" },
+        "durationLabel": {
+          "type": "object",
+          "properties": {
+            "bn": { "type": "string", "minLength": 1, "maxLength": 40 },
+            "en": { "type": "string", "minLength": 1, "maxLength": 40 }
+          },
+          "required": ["bn", "en"]
+        },
+        "unit": {
+          "type": "object",
+          "properties": {
+            "bn": { "type": "string", "minLength": 1, "maxLength": 30 },
+            "en": { "type": "string", "minLength": 1, "maxLength": 30 }
+          },
+          "required": ["bn", "en"]
+        },
+        "badgeTitle": {
+          "type": "object",
+          "properties": {
+            "bn": { "type": "string", "maxLength": 60 },
+            "en": { "type": "string", "maxLength": 60 }
+          },
+          "required": ["bn", "en"]
+        },
+        "featured": { "type": "boolean" },
+        "imageUrl": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "title",
+        "description",
+        "category",
+        "xpReward",
+        "target",
+        "daysLeft",
+        "durationLabel",
+        "unit",
+        "badgeTitle",
+        "featured",
+        "imageUrl",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -145,6 +218,12 @@
         "$ref": "#/entities/XpEvent"
       },
       "description": "Owner-only immutable unique XP event per action per Asia/Dhaka day. No updates allowed; deletable only during full account deletion."
+    },
+    "/events/{eventId}": {
+      "schema": {
+        "$ref": "#/entities/EventCatalogItem"
+      },
+      "description": "Public read-only events catalog with strict admin-only write access (verified shayedafride@gmail.com)."
     }
   }
 }

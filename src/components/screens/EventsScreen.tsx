@@ -1,8 +1,13 @@
 import React, { useState } from 'react';
 import { Award, Check, Users } from 'lucide-react';
 import { UI_COPY, tx } from '../../data/translations';
-import { ASSETS, AppState, EventCategory, formatUnits } from '../../types/app';
+import { ASSETS, AppState, EventCategory, HERO_SCENES, formatUnits } from '../../types/app';
 import { SafeImage } from '../ui/SafeImage';
+
+function shouldCropBannerBorder(url?: string): boolean {
+  if (!url) return false;
+  return HERO_SCENES.some((s) => s.src === url && s.cropBorder);
+}
 
 interface EventsScreenProps {
   state: AppState;
@@ -36,7 +41,9 @@ export function EventsScreen({
           <SafeImage
             src={featured.imageUrl ?? ASSETS.featuredBanner}
             alt={featured.title[lang]}
-            className="absolute inset-0 w-full h-full object-cover"
+            className={`absolute inset-0 w-full h-full object-cover ${
+              shouldCropBannerBorder(featured.imageUrl) ? 'scale-[1.08]' : ''
+            }`}
           />
           <div
             aria-hidden="true"
@@ -209,7 +216,9 @@ export function EventsScreen({
                   <SafeImage
                     src={ev.imageUrl}
                     alt={ev.title[lang]}
-                    className="w-full h-full object-cover"
+                    className={`w-full h-full object-cover ${
+                      shouldCropBannerBorder(ev.imageUrl) ? 'scale-[1.08]' : ''
+                    }`}
                   />
                 </div>
               )}

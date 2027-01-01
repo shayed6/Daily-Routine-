@@ -74,6 +74,7 @@ export interface EventItem {
   claimed: boolean;
   featured?: boolean;
   imageUrl?: string;
+  isCloud?: boolean;
 }
 
 export interface ExpenseEntry {
@@ -301,3 +302,43 @@ export const COMPANION_PETS = [
   { id: 'turtle', src: '/src/assets/images/companion_turtle_1798810907100.jpg', name: { bn: 'কচ্ছপ', en: 'Turtle' } },
   { id: 'fish', src: '/src/assets/images/companion_fish_1798810908419.jpg', name: { bn: 'মাছ', en: 'Fish' } },
 ] as const;
+
+export const HERO_SCENES = [
+  {
+    id: 'garden_cottage',
+    src: '/src/assets/images/hero_garden_cottage_1798786299417.jpg',
+    label: { bn: 'বাগানের কুটির', en: 'Garden Cottage' },
+    cropBorder: false,
+  },
+  {
+    id: 'sunrise_meadow',
+    src: '/src/assets/images/hero_sunrise_meadow_1798814359981.jpg',
+    label: { bn: 'ভোরের প্রান্তর', en: 'Sunrise Meadow' },
+    cropBorder: true,
+  },
+  {
+    id: 'lakeside_sunset',
+    src: '/src/assets/images/hero_lakeside_sunset_1798814361408.jpg',
+    label: { bn: 'হ্রদের গোধূলি', en: 'Lakeside Sunset' },
+    cropBorder: true,
+  },
+  {
+    id: 'river_garden',
+    src: '/src/assets/images/hero_river_garden_1798814361509.jpg',
+    label: { bn: 'নদীপাড়ের বাগান', en: 'River Garden' },
+    cropBorder: false,
+  },
+  {
+    id: 'evening_lantern',
+    src: '/src/assets/images/hero_evening_lantern_1798814361415.jpg',
+    label: { bn: 'সন্ধ্যার লণ্ঠন', en: 'Evening Lantern' },
+    cropBorder: true,
+  },
+] as const;
+
+export const EVENT_BANNER_PRESETS = [
+  { id: 'featured', src: ASSETS.featuredBanner, label: { bn: 'সকালের হাঁটা', en: 'Morning Walk' }, cropBorder: false },
+  { id: 'focus', src: ASSETS.focusBanner, label: { bn: 'ডিপ ফোকাস', en: 'Deep Focus' }, cropBorder: false },
+  ...HERO_SCENES,
+] as const;
+

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -17,6 +17,7 @@ import {
   Square,
   Timer,
   Trash2,
+  X,
   Zap,
 } from 'lucide-react';
 import {
@@ -30,12 +31,12 @@ import {
   getYoutubeWatchUrl,
 } from '../../data/exerciseVideos';
 import { UI_COPY, getCategoryLabel, getTodayISO, tx } from '../../data/translations';
-import { AppState, RoutePoint, WorkoutEntry } from '../../types/app';
+import { ActiveWorkoutController } from '../../hooks/useActiveWorkout';
+import { AppState, WorkoutEntry } from '../../types/app';
 import {
   MAX_ACCEPTED_ACCURACY_M,
   TrackableWorkoutType,
   estimateWorkoutCalories,
-  evaluateRoutePoint,
   formatDurationHMS,
 } from '../../utils/geo';
 import { WorkoutMap } from '../exercise/WorkoutMap';
@@ -44,20 +45,20 @@ import { ProgressRing } from '../ui/ProgressRing';
 
 interface ExerciseScreenProps {
   state: AppState;
+  activeWorkout: ActiveWorkoutController;
   onAddWorkout: (entry: Omit<WorkoutEntry, 'id'>) => void;
   onDeleteWorkout: (id: string) => void;
 }
 
-type TrackerPhase = 'idle' | 'tracking' | 'paused';
-
-interface WakeLockSentinelLike {
-  release: () => Promise<void>;
-  addEventListener?: (type: string, listener: () => void) => void;
-}
-
-export function ExerciseScreen({ state, onAddWorkout, onDeleteWorkout }: ExerciseScreenProps) {
+export function ExerciseScreen({
+  state,
+  activeWorkout,
+  onAddWorkout,
+  onDeleteWorkout,
+}: ExerciseScreenProps) {
   const lang = state.settings.language;
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
 
   // Manual workout sheet state
   const [title, setTitle] = useState('');
@@ -66,29 +67,30 @@ export function ExerciseScreen({ state, onAddWorkout, onDeleteWorkout }: Exercis
   const [calories, setCalories] = useState('160');
   const [distanceKm, setDistanceKm] = useState('2.5');
 
-  // Live GPS tracker state
-  const [trackType, setTrackType] = useState<TrackableWorkoutType>('walk');
-  const [trackerPhase, setTrackerPhase] = useState<TrackerPhase>('idle');
-  const [routePoints, setRoutePoints] = useState<RoutePoint[]>([]);
-  const [distanceMeters, setDistanceMeters] = useState(0);
-  const [elapsedSeconds, setElapsedSeconds] = useState(0);
-  const [currentSpeedKmh, setCurrentSpeedKmh] = useState(0);
-  const [gpsAccuracy, setGpsAccuracy] = useState<number | null>(null);
-  const [currentPos, setCurrentPos] = useState<{ lat: number; lng: number; accuracy?: number } | null>(null);
-  const [gpsError, setGpsError] = useState<string | null>(null);
-  const [gpsStatusNote, setGpsStatusNote] = useState<string | null>(null);
-  const [ignoredPointsCount, setIgnoredPointsCount] = useState(0);
-  const [wakeLockActive, setWakeLockActive] = useState(false);
-  const [mapPanelOpen, setMapPanelOpen] = useState(false);
-
-  // Refs for clean Geolocation & WakeLock lifecycle
-  const watchIdRef = useRef<number | null>(null);
-  const wakeLockRef = useRef<WakeLockSentinelLike | null>(null);
-  const lastAcceptedPointRef = useRef<RoutePoint | null>(null);
-  const trackerPhaseRef = useRef<TrackerPhase>('idle');
-  const trackTypeRef = useRef<TrackableWorkoutType>('walk');
-  const sessionStartRef = useRef<number>(0);
-  const accumulatedSecRef = useRef<number>(0);
+  // Consume persistent app-level GPS tracker (survives navigating away or reloading)
+  const {
+    trackType,
+    setTrackType,
+    trackerPhase,
+    routePoints,
+    distanceMeters,
+    elapsedSeconds,
+    currentSpeedKmh,
+    gpsAccuracy,
+    currentPos,
+    gpsError,
+    gpsStatusNote,
+    ignoredPointsCount,
+    wakeLockActive,
+    mapPanelOpen,
+    recoveredFromStorage,
+    startTracking: handleStartTracking,
+    pauseTracking: handlePauseTracking,
+    resumeTracking: handleResumeTracking,
+    finishTracking: handleFinishTracking,
+    discardTracking,
+    clearRecoveredBanner,
+  } = activeWorkout;
 
   // Saved route viewer modal
   const [viewingWorkout, setViewingWorkout] = useState<WorkoutEntry | null>(null);
@@ -99,302 +101,16 @@ export function ExerciseScreen({ state, onAddWorkout, onDeleteWorkout }: Exercis
   const [loggedVideoId, setLoggedVideoId] = useState<string | null>(null);
   const [failedThumbs, setFailedThumbs] = useState<Record<string, boolean>>({});
 
-  useEffect(() => {
-    trackerPhaseRef.current = trackerPhase;
-  }, [trackerPhase]);
+  const hasRecordedData =
+    distanceMeters > 0 || elapsedSeconds >= 10 || routePoints.length > 0;
 
-  useEffect(() => {
-    trackTypeRef.current = trackType;
-  }, [trackType]);
-
-  const stopGpsWatch = useCallback(() => {
-    if (watchIdRef.current !== null && 'geolocation' in navigator) {
-      navigator.geolocation.clearWatch(watchIdRef.current);
-      watchIdRef.current = null;
-    }
-  }, []);
-
-  const releaseWakeLock = useCallback(async () => {
-    const sentinel = wakeLockRef.current;
-    wakeLockRef.current = null;
-    setWakeLockActive(false);
-    if (sentinel) {
-      try {
-        await sentinel.release();
-      } catch {
-        // Ignore wake lock release errors
-      }
-    }
-  }, []);
-
-  const requestWakeLock = useCallback(async () => {
-    const nav = navigator as Navigator & {
-      wakeLock?: { request: (kind: 'screen') => Promise<WakeLockSentinelLike> };
-    };
-    if (!nav.wakeLock) return;
-    try {
-      const sentinel = await nav.wakeLock.request('screen');
-      wakeLockRef.current = sentinel;
-      setWakeLockActive(true);
-      sentinel.addEventListener?.('release', () => {
-        if (wakeLockRef.current === sentinel) {
-          wakeLockRef.current = null;
-          setWakeLockActive(false);
-        }
-      });
-    } catch {
-      setWakeLockActive(false);
-    }
-  }, []);
-
-  const getGeoErrorText = useCallback(
-    (code?: number) => {
-      if (code === 1) {
-        return lang === 'bn'
-          ? 'লোকেশন অনুমতি বন্ধ আছে। ব্রাউজার বা ফোনের সেটিংস থেকে এই সাইটের জন্য Location Allow করুন এবং আবার চেষ্টা করুন।'
-          : 'Location permission was denied. Please allow location access for this site in your browser settings and try again.';
-      }
-      if (code === 2) {
-        return lang === 'bn'
-          ? 'GPS সিগন্যাল পাওয়া যাচ্ছে না। খোলা জায়গায় যান এবং ফোনের Location/GPS চালু আছে কি না যাচাই করুন।'
-          : 'GPS signal is unavailable. Move to an open area and make sure device location services are turned on.';
-      }
-      if (code === 3) {
-        return lang === 'bn'
-          ? 'লোকেশন পেতে বেশি সময় লাগছে (Timeout)। GPS চালু রেখে আবার চেষ্টা করুন।'
-          : 'Location request timed out. Please ensure GPS is enabled and try again.';
-      }
-      return lang === 'bn'
-        ? 'লোকেশন পাওয়া যায়নি। অনুগ্রহ করে আবার চেষ্টা করুন।'
-        : 'Unable to retrieve your location. Please try again.';
-    },
-    [lang]
-  );
-
-  const startGpsWatch = useCallback(() => {
-    if (!('geolocation' in navigator)) {
-      setGpsError(
-        lang === 'bn'
-          ? 'আপনার ব্রাউজার Geolocation / GPS ট্র্যাকিং সমর্থন করে না।'
-          : 'Your browser does not support Geolocation / GPS tracking.'
-      );
-      return false;
-    }
-
-    stopGpsWatch();
-    setGpsError(null);
-    setGpsStatusNote(
-      lang === 'bn' ? 'GPS সিগন্যাল খোঁজা হচ্ছে...' : 'Acquiring GPS signal...'
-    );
-
-    watchIdRef.current = navigator.geolocation.watchPosition(
-      (pos) => {
-        const { latitude, longitude, accuracy, speed } = pos.coords;
-        const ts = pos.timestamp || Date.now();
-        const safeAccuracy = typeof accuracy === 'number' && Number.isFinite(accuracy) ? accuracy : undefined;
-
-        setGpsAccuracy(safeAccuracy ?? null);
-        setCurrentPos({ lat: latitude, lng: longitude, accuracy: safeAccuracy });
-        setGpsError(null);
-
-        if (trackerPhaseRef.current !== 'tracking') return;
-
-        const candidate: RoutePoint = {
-          lat: latitude,
-          lng: longitude,
-          ts,
-          accuracy: safeAccuracy,
-        };
-
-        const evaluation = evaluateRoutePoint(
-          lastAcceptedPointRef.current,
-          candidate,
-          trackTypeRef.current
-        );
-
-        if (!evaluation.accept) {
-          if (evaluation.reason === 'accuracy') {
-            setIgnoredPointsCount((c) => c + 1);
-            setGpsStatusNote(
-              lang === 'bn'
-                ? `দুর্বল GPS সিগন্যাল (±${Math.round(safeAccuracy ?? 0)}m) — নির্ভুল পয়েন্টের অপেক্ষায়...`
-                : `Low GPS accuracy (±${Math.round(safeAccuracy ?? 0)}m) — waiting for a clearer fix...`
-            );
-          } else if (evaluation.reason === 'jump') {
-            setIgnoredPointsCount((c) => c + 1);
-            setGpsStatusNote(
-              lang === 'bn'
-                ? 'অস্বাভাবিক GPS জাম্প বাদ দেওয়া হয়েছে।'
-                : 'Ignored an unrealistic GPS jump.'
-            );
-          }
-          return;
-        }
-
-        setGpsStatusNote(null);
-        lastAcceptedPointRef.current = candidate;
-        setRoutePoints((prev) => [...prev, candidate]);
-
-        if (evaluation.distanceDeltaMeters > 0) {
-          setDistanceMeters((prev) => prev + evaluation.distanceDeltaMeters);
-        }
-
-        if (typeof speed === 'number' && Number.isFinite(speed) && speed >= 0) {
-          setCurrentSpeedKmh(speed * 3.6);
-        }
-      },
-      (err) => {
-        setGpsStatusNote(null);
-        setGpsError(getGeoErrorText(err.code));
-        if (err.code === 1) {
-          // Permission denied — pause tracking cleanly
-          setTrackerPhase('paused');
-          accumulatedSecRef.current =
-            accumulatedSecRef.current + Math.max(0, Math.floor((Date.now() - sessionStartRef.current) / 1000));
-          sessionStartRef.current = 0;
-          stopGpsWatch();
-          void releaseWakeLock();
-        }
-      },
-      {
-        enableHighAccuracy: true,
-        maximumAge: 1000,
-        timeout: 15000,
-      }
-    );
-
-    return true;
-  }, [getGeoErrorText, lang, releaseWakeLock, stopGpsWatch]);
-
-  // Live timer ticker while tracking
-  useEffect(() => {
-    if (trackerPhase !== 'tracking') return;
-    const id = window.setInterval(() => {
-      const running = sessionStartRef.current > 0 ? Math.floor((Date.now() - sessionStartRef.current) / 1000) : 0;
-      setElapsedSeconds(accumulatedSecRef.current + Math.max(0, running));
-    }, 500);
-    return () => window.clearInterval(id);
-  }, [trackerPhase]);
-
-  // Re-acquire Wake Lock if the user returns to the tab while tracking
-  useEffect(() => {
-    const handleVisibility = () => {
-      if (document.visibilityState === 'visible' && trackerPhaseRef.current === 'tracking') {
-        void requestWakeLock();
-      }
-    };
-    document.addEventListener('visibilitychange', handleVisibility);
-    return () => {
-      document.removeEventListener('visibilitychange', handleVisibility);
-      stopGpsWatch();
-      void releaseWakeLock();
-    };
-  }, [releaseWakeLock, requestWakeLock, stopGpsWatch]);
-
-  const handleStartTracking = () => {
-    setMapPanelOpen(true);
-    setGpsError(null);
-    setIgnoredPointsCount(0);
-    setRoutePoints([]);
-    setDistanceMeters(0);
-    setElapsedSeconds(0);
-    setCurrentSpeedKmh(0);
-    setGpsAccuracy(null);
-    lastAcceptedPointRef.current = null;
-    accumulatedSecRef.current = 0;
-    sessionStartRef.current = Date.now();
-    trackerPhaseRef.current = 'tracking';
-    setTrackerPhase('tracking');
-
-    const started = startGpsWatch();
-    if (!started) {
-      setTrackerPhase('idle');
-      trackerPhaseRef.current = 'idle';
+  const handleRequestDiscard = () => {
+    if (hasRecordedData && !confirmDiscard) {
+      setConfirmDiscard(true);
       return;
     }
-    void requestWakeLock();
-  };
-
-  const handlePauseTracking = () => {
-    const running = sessionStartRef.current > 0 ? Math.floor((Date.now() - sessionStartRef.current) / 1000) : 0;
-    accumulatedSecRef.current += Math.max(0, running);
-    sessionStartRef.current = 0;
-    setElapsedSeconds(accumulatedSecRef.current);
-    setCurrentSpeedKmh(0);
-    trackerPhaseRef.current = 'paused';
-    setTrackerPhase('paused');
-    setGpsStatusNote(null);
-    stopGpsWatch();
-    void releaseWakeLock();
-  };
-
-  const handleResumeTracking = () => {
-    setGpsError(null);
-    sessionStartRef.current = Date.now();
-    trackerPhaseRef.current = 'tracking';
-    setTrackerPhase('tracking');
-    const started = startGpsWatch();
-    if (!started) {
-      setTrackerPhase('paused');
-      trackerPhaseRef.current = 'paused';
-      return;
-    }
-    void requestWakeLock();
-  };
-
-  const handleDiscardTracking = () => {
-    stopGpsWatch();
-    void releaseWakeLock();
-    sessionStartRef.current = 0;
-    accumulatedSecRef.current = 0;
-    lastAcceptedPointRef.current = null;
-    trackerPhaseRef.current = 'idle';
-    setTrackerPhase('idle');
-    setRoutePoints([]);
-    setDistanceMeters(0);
-    setElapsedSeconds(0);
-    setCurrentSpeedKmh(0);
-    setGpsAccuracy(null);
-    setGpsError(null);
-    setGpsStatusNote(null);
-    setIgnoredPointsCount(0);
-    setMapPanelOpen(false);
-  };
-
-  const handleFinishTracking = () => {
-    const running =
-      trackerPhase === 'tracking' && sessionStartRef.current > 0
-        ? Math.floor((Date.now() - sessionStartRef.current) / 1000)
-        : 0;
-    const totalSeconds = Math.max(1, accumulatedSecRef.current + Math.max(0, running));
-    const distanceKmVal = Number((distanceMeters / 1000).toFixed(2));
-    const avgSpeed = totalSeconds > 0 ? Number(((distanceMeters / 1000) / (totalSeconds / 3600)).toFixed(1)) : 0;
-    const estCalories = Math.max(1, estimateWorkoutCalories(trackType, totalSeconds, distanceKmVal));
-    const durationMins = Math.max(1, Math.round(totalSeconds / 60));
-    const now = new Date();
-    const labelMap: Record<TrackableWorkoutType, { bn: string; en: string }> = {
-      walk: { bn: 'হাঁটা (GPS)', en: 'Outdoor Walk' },
-      run: { bn: 'দৌড় (GPS)', en: 'Outdoor Run' },
-      cycle: { bn: 'সাইক্লিং (GPS)', en: 'Outdoor Cycling' },
-    };
-
-    stopGpsWatch();
-    void releaseWakeLock();
-
-    onAddWorkout({
-      title: tx(labelMap[trackType], lang),
-      type: trackType,
-      durationMinutes: durationMins,
-      durationSeconds: totalSeconds,
-      calories: estCalories,
-      distanceKm: distanceKmVal,
-      avgSpeedKmh: avgSpeed,
-      route: routePoints.length > 0 ? routePoints : undefined,
-      date: getTodayISO(),
-      time: `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`,
-    });
-
-    handleDiscardTracking();
+    setConfirmDiscard(false);
+    discardTracking();
   };
 
   const liveDistanceKm = distanceMeters / 1000;
@@ -590,14 +306,33 @@ export function ExerciseScreen({ state, onAddWorkout, onDeleteWorkout }: Exercis
           })}
         </div>
 
-        {/* Wake Lock / Keep Open Notice */}
+        {/* Auto-recovered unsaved session notice */}
+        {recoveredFromStorage && trackerPhase !== 'idle' && (
+          <div className="rounded-xl bg-[#ECFDF5] border border-[#18A66A]/30 px-3.5 py-2.5 text-xs text-[#0F764B] flex items-center justify-between gap-2">
+            <span>
+              {lang === 'bn'
+                ? 'আগের অসমাপ্ত ব্যায়ামের ডেটা স্বয়ংক্রিয়ভাবে পুনরুদ্ধার করা হয়েছে। "শেষ ও সেভ করুন" চেপে সংরক্ষণ করতে পারেন।'
+                : 'Your previous active workout was automatically restored. Tap Finish to save it to Workout History.'}
+            </span>
+            <button
+              type="button"
+              onClick={clearRecoveredBanner}
+              aria-label={tx(UI_COPY.common.close, lang)}
+              className="p-1 rounded-lg hover:bg-[#18A66A]/10 shrink-0 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
+        {/* Wake Lock / Auto-draft Notice */}
         {trackerPhase !== 'idle' && (
           <div className="rounded-xl bg-[#F0F6FE] border border-[#2468C9]/20 px-3.5 py-2.5 text-xs text-[#123B70] flex items-center gap-2">
             <MapPin className="w-4 h-4 text-[#2468C9] shrink-0" strokeWidth={2} />
             <span>
               {lang === 'bn'
-                ? `সঠিক GPS ট্র্যাকিংয়ের জন্য অ্যাপটি খোলা ও স্ক্রিন চালু রাখুন${wakeLockActive ? ' (Wake Lock চালু আছে)' : ''}।`
-                : `Keep this app open and your screen on for continuous GPS tracking${wakeLockActive ? ' (Wake Lock active)' : ''}.`}
+                ? `সঠিক GPS ট্র্যাকিংয়ের জন্য অ্যাপটি খোলা রাখুন${wakeLockActive ? ' (Wake Lock চালু)' : ''} — অন্য স্ক্রিনে গেলেও বা রিলোড হলেও আপনার ডেটা স্বয়ংক্রিয়ভাবে সংরক্ষিত থাকবে।`
+                : `Keep the app open for live GPS${wakeLockActive ? ' (Wake Lock active)' : ''} — your route and timer are auto-saved even if you leave this screen.`}
             </span>
           </div>
         )}
@@ -726,7 +461,10 @@ export function ExerciseScreen({ state, onAddWorkout, onDeleteWorkout }: Exercis
 
             <button
               type="button"
-              onClick={handleFinishTracking}
+              onClick={() => {
+                setConfirmDiscard(false);
+                handleFinishTracking();
+              }}
               className="flex-1 min-h-[46px] px-4 rounded-xl bg-[#18A66A] hover:bg-[#148E5B] text-white text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
             >
               <Square className="w-4 h-4 fill-white" />
@@ -735,10 +473,34 @@ export function ExerciseScreen({ state, onAddWorkout, onDeleteWorkout }: Exercis
 
             <button
               type="button"
-              onClick={handleDiscardTracking}
-              className="min-h-[46px] px-3.5 rounded-xl bg-[#F5F8FC] hover:bg-[#FEE2E2] text-[#4A5568] hover:text-[#DC2626] text-xs font-semibold cursor-pointer"
+              onClick={handleRequestDiscard}
+              className={`min-h-[46px] px-3.5 rounded-xl text-xs font-semibold cursor-pointer transition-colors ${
+                confirmDiscard
+                  ? 'bg-[#DC2626] text-white hover:bg-[#B91C1C]'
+                  : 'bg-[#F5F8FC] hover:bg-[#FEE2E2] text-[#4A5568] hover:text-[#DC2626]'
+              }`}
             >
-              {tx(UI_COPY.planner.cancel, lang)}
+              {confirmDiscard
+                ? lang === 'bn'
+                  ? 'সত্যিই বাদ দিন?'
+                  : 'Discard?'
+                : tx(UI_COPY.planner.cancel, lang)}
+            </button>
+          </div>
+        )}
+        {confirmDiscard && trackerPhase !== 'idle' && (
+          <div className="flex items-center justify-between gap-2 text-xs text-[#991B1B] bg-[#FEF2F2] border border-[#FECACA] rounded-xl px-3.5 py-2">
+            <span>
+              {lang === 'bn'
+                ? 'এই ট্র্যাক করা ডেটা মুছে যাবে। সংরক্ষণ করতে "শেষ ও সেভ করুন" চাপুন।'
+                : 'This tracked workout will be lost. Tap Finish to save it instead.'}
+            </span>
+            <button
+              type="button"
+              onClick={() => setConfirmDiscard(false)}
+              className="font-bold text-[#123B70] shrink-0 cursor-pointer"
+            >
+              {lang === 'bn' ? 'রাখুন' : 'Keep'}
             </button>
           </div>
         )}

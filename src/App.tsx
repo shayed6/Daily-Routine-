@@ -4,6 +4,7 @@
  */
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Navigation, Pause, Play, Square } from 'lucide-react';
 import { AuthModal } from './components/auth/AuthModal';
 import { SplashScreen } from './components/brand/SplashScreen';
 import { AppShell } from './components/layout/AppShell';
@@ -22,10 +23,15 @@ import { PlannerScreen } from './components/screens/PlannerScreen';
 import { PrivacyPolicyScreen } from './components/screens/PrivacyPolicyScreen';
 import { ProfileScreen } from './components/screens/ProfileScreen';
 import { WaterScreen } from './components/screens/WaterScreen';
+import { RotatingHeroBanner } from './components/ui/RotatingHeroBanner';
 import { UI_COPY, getTodayISO, tx } from './data/translations';
+import { useActiveWorkout } from './hooks/useActiveWorkout';
 import { CloudXpCallback, normalizeWaterState, useAppState } from './hooks/useAppState';
 import { useAuth } from './hooks/useAuth';
+import { useRotatingHero } from './hooks/useRotatingHero';
+import { fetchCloudEvents } from './lib/firebase';
 import { LEVEL_XP_STEP_HUNDREDTHS, MainTab, SubView } from './types/app';
+import { formatDurationHMS } from './utils/geo';
 import { getTodayWaterMl } from './utils/water';
 
 function isPrivacyPath(): boolean {
@@ -78,12 +84,27 @@ export default function App() {
   const { state } = app;
   const lang = state.settings.language;
 
+  // Shared auto-rotating scenic cottage hero banner index across all sections
+  const rotatingHero = useRotatingHero();
+
+  // Persistent GPS workout tracker kept mounted across all tabs/screens
+  const activeWorkout = useActiveWorkout(lang, app.addWorkout, showToast);
+
   const authState = useAuth(lang, showToast);
   useEffect(() => {
     cloudAwardRef.current = (actionType, actionKey) => {
       void authState.awardCloudXp(actionType, actionKey);
     };
   }, [authState.awardCloudXp]);
+
+  const syncCloudEvents = useCallback(async () => {
+    const cloudEvents = await fetchCloudEvents();
+    app.mergeCloudEvents(cloudEvents);
+  }, [app.mergeCloudEvents]);
+
+  useEffect(() => {
+    void syncCloudEvents();
+  }, [syncCloudEvents]);
 
   // Open-app Water Intake reminder monitor (triggers browser notification & toast)
   const waterState = normalizeWaterState(state.water, getTodayISO());
@@ -201,6 +222,9 @@ export default function App() {
           isAdmin={authState.isAdmin}
           onOpenAuthModal={() => setAuthModalOpen(true)}
           onNotify={showToast}
+          onEventsChanged={() => {
+            void syncCloudEvents();
+          }}
         />
       );
     }
@@ -230,6 +254,7 @@ export default function App() {
       return (
         <ExerciseScreen
           state={state}
+          activeWorkout={activeWorkout}
           onAddWorkout={app.addWorkout}
           onDeleteWorkout={app.deleteWorkout}
         />
@@ -296,6 +321,8 @@ export default function App() {
             state={state}
             unreadCount={unreadCount}
             displayTotalXpEarned={displayTotalXp}
+            heroSceneIndex={rotatingHero.sceneIndex}
+            onCycleHeroScene={rotatingHero.nextScene}
             onToggleLanguage={app.toggleLanguage}
             onToggleCheckIn={app.toggleCheckIn}
             onTogglePlannerItem={app.togglePlannerItem}
@@ -308,6 +335,8 @@ export default function App() {
         return (
           <PlannerScreen
             state={state}
+            heroSceneIndex={rotatingHero.sceneIndex}
+            onCycleHeroScene={rotatingHero.nextScene}
             onToggleItem={app.togglePlannerItem}
             onSaveItem={app.savePlannerItem}
             onDeleteItem={app.deletePlannerItem}
@@ -366,6 +395,147 @@ export default function App() {
         onToggleLanguage={app.toggleLanguage}
         toastMessage={toastMessage}
       >
+        {activeWorkout.trackerPhase !== 'idle' && subView !== 'exercise' && (
+          <div className="mb-4 rounded-2xl bg-[#123B70] text-white px-4 py-3 shadow-md flex flex-wrap items-center justify-between gap-2.5">
+            <button
+              type="button"
+              onClick={() => handleOpenSubView('exercise')}
+              className="flex items-center gap-2.5 min-w-0 text-left cursor-pointer"
+            >
+              <span
+                className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                  activeWorkout.trackerPhase === 'tracking'
+                    ? 'bg-[#2EE59D] animate-pulse'
+                    : 'bg-[#FBBF24]'
+                }`}
+              />
+              <div className="min-w-0">
+                <div className="text-xs font-bold truncate flex items-center gap-1.5">
+                  <Navigation className="w-3.5 h-3.5 text-[#7DD3FC] shrink-0" />
+                  <span>
+                    {activeWorkout.trackType === 'walk'
+                      ? lang === 'bn'
+                        ? 'হাঁটা চলছে'
+                        : 'Walk active'
+                      : activeWorkout.trackType === 'run'
+                        ? lang === 'bn'
+                          ? 'দৌড় চলছে'
+                          : 'Run active'
+                        : lang === 'bn'
+                          ? 'সাইক্লিং চলছে'
+                          : 'Cycling active'}
+                    {activeWorkout.trackerPhase === 'paused'
+                      ? lang === 'bn'
+                        ? ' (বিরতি)'
+                        : ' (Paused)'
+                      : ''}
+                  </span>
+                </div>
+                <div className="text-[11px] text-white/85 tabular-nums">
+                  {formatDurationHMS(activeWorkout.elapsedSeconds)} ·{' '}
+                  {(activeWorkout.distanceMeters / 1000).toFixed(2)} km ·{' '}
+                  {activeWorkout.routePoints.length} {lang === 'bn' ? 'পয়েন্ট' : 'pts'}
+                </div>
+              </div>
+            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {activeWorkout.trackerPhase === 'tracking' ? (
+                <button
+                  type="button"
+                  onClick={activeWorkout.pauseTracking}
+                  aria-label={lang === 'bn' ? 'বিরতি' : 'Pause'}
+                  className="min-h-[34px] px-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Pause className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">{lang === 'bn' ? 'বিরতি' : 'Pause'}</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={activeWorkout.resumeTracking}
+                  aria-label={lang === 'bn' ? 'চালু রাখুন' : 'Resume'}
+                  className="min-h-[34px] px-2.5 rounded-xl bg-[#2468C9] hover:bg-[#1D56A8] text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Play className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">{lang === 'bn' ? 'চালু' : 'Resume'}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={activeWorkout.finishTracking}
+                className="min-h-[34px] px-2.5 rounded-xl bg-[#18A66A] hover:bg-[#148E5B] text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Square className="w-3 h-3 fill-white" />
+                <span>{lang === 'bn' ? 'সেভ' : 'Save'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleOpenSubView('exercise')}
+                className="min-h-[34px] px-2.5 rounded-xl bg-white text-[#123B70] text-xs font-bold cursor-pointer"
+              >
+                {lang === 'bn' ? 'ম্যাপ' : 'Map'}
+              </button>
+            </div>
+          </div>
+        )}
+        {(subView !== null || (activeTab !== 'home' && activeTab !== 'planner')) && (
+          <div className="mb-4 sm:mb-5">
+            <RotatingHeroBanner
+              compact
+              sceneIndex={rotatingHero.sceneIndex}
+              lang={lang}
+              onCycle={rotatingHero.nextScene}
+              title={
+                subView
+                  ? tx(UI_COPY.modules[subView], lang)
+                  : tx(UI_COPY.tabs[activeTab], lang)
+              }
+              subtitle={
+                !subView && activeTab === 'events'
+                  ? lang === 'bn'
+                    ? 'চ্যালেঞ্জে যুক্ত হয়ে XP ও ব্যাজ অর্জন করুন'
+                    : 'Join challenges and earn XP & badges'
+                  : subView === 'water'
+                    ? lang === 'bn'
+                      ? 'প্রতিদিন পর্যাপ্ত পানি পান করুন ও সুস্থ থাকুন'
+                      : 'Stay hydrated and reach your daily water goal'
+                    : subView === 'exercise'
+                      ? lang === 'bn'
+                        ? 'হাঁটা, দৌড় ও সাইক্লিং লাইভ GPS ট্র্যাকিং'
+                        : 'Live GPS tracking for walk, run & cycle'
+                      : subView === 'expenses'
+                        ? lang === 'bn'
+                          ? 'আয়-ব্যয় ও বাজেটের সহজ হিসাব রাখুন'
+                          : 'Track your daily income, expenses & budget'
+                        : subView === 'growth'
+                          ? lang === 'bn'
+                            ? 'অগ্রগতি বিশ্লেষণ ও দৈনিক রিফ্লেকশন'
+                            : 'Habit insights & daily AI reflection'
+                          : subView === 'leaderboard'
+                            ? lang === 'bn'
+                              ? 'শীর্ষ ৫০ সদস্যের XP র‍্যাংকিং'
+                              : 'Top 50 community XP rankings'
+                            : subView === 'admin'
+                              ? lang === 'bn'
+                                ? 'সদস্য, পরিসংখ্যান ও ইভেন্ট ব্যবস্থাপনা'
+                                : 'Manage users, stats & events'
+                              : subView === 'notifications'
+                                ? lang === 'bn'
+                                  ? 'আপনার সব রিমাইন্ডার ও আপডেট'
+                                  : 'Your reminders and activity updates'
+                                : subView === 'settings'
+                                  ? lang === 'bn'
+                                    ? 'ভাষা, রিমাইন্ডার ও ডেটা পছন্দ'
+                                    : 'Language, reminders & data preferences'
+                                  : activeTab === 'profile'
+                                    ? lang === 'bn'
+                                      ? 'আপনার প্রোফাইল, লেভেল ও XP অগ্রগতি'
+                                      : 'Your profile, level & XP progress'
+                                    : 'Plan • Track • Grow'
+              }
+            />
+          </div>
+        )}
         {renderScreen()}
       </AppShell>
 
