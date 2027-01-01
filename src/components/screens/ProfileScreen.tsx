@@ -54,7 +54,6 @@ interface ProfileScreenProps {
   onGoogleSignIn: () => void;
   onEmailSignIn: (email: string, password: string, mode: 'signin' | 'signup') => void;
   onSignOut: () => void;
-  onPushCloud: () => void;
   onPullCloud: () => void;
   onOpenSubView: (view: SubView) => void;
   onSyncNow: () => void;
@@ -87,7 +86,6 @@ export function ProfileScreen({
   onGoogleSignIn,
   onEmailSignIn,
   onSignOut,
-  onPushCloud,
   onPullCloud,
   onOpenSubView,
   onSyncNow,
@@ -492,19 +490,11 @@ export function ProfileScreen({
             <button
               type="button"
               disabled={cloudSyncing}
-              onClick={onPushCloud}
-              className="min-h-[44px] px-4 rounded-xl bg-[#123B70] text-white text-sm font-semibold inline-flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
+              onClick={onPullCloud}
+              className="min-h-[44px] px-4 rounded-xl bg-[#123B70] hover:bg-[#1C54A2] text-white text-sm font-semibold inline-flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
             >
               <RefreshCw className={`w-4 h-4 ${cloudSyncing ? 'animate-spin' : ''}`} strokeWidth={2} />
-              <span>{tx(UI_COPY.profile.syncCloudNow, lang)}</span>
-            </button>
-            <button
-              type="button"
-              disabled={cloudSyncing}
-              onClick={onPullCloud}
-              className="min-h-[44px] px-4 rounded-xl bg-[#F5F8FC] hover:bg-[#EAF1FA] text-[#123B70] text-sm font-semibold disabled:opacity-60 cursor-pointer"
-            >
-              {tx(UI_COPY.profile.pullCloudNow, lang)}
+              <span>{tx(UI_COPY.profile.pullCloudNow, lang)}</span>
             </button>
           </div>
         ) : (

@@ -8,17 +8,15 @@ import {
   Lock,
   Plus,
   RefreshCw,
+  ShieldCheck,
   Sprout,
   Trophy,
   Zap,
 } from 'lucide-react';
 import { User as FirebaseUser } from 'firebase/auth';
 import { UI_COPY, getCategoryLabel, getTodayISO, tx } from '../../data/translations';
-import {
-  LeaderboardEntry,
-  fetchLeaderboardTop,
-  publishLeaderboardEntry,
-} from '../../lib/firebase';
+import { LeaderboardEntry, fetchLeaderboardTop } from '../../lib/firebase';
+import { isWalletApiConfigured } from '../../lib/walletApi';
 import {
   ASSETS,
   AppState,
@@ -74,9 +72,6 @@ export function GardenScreen({
     setLeaderboardLoading(true);
     setLeaderboardError(null);
     try {
-      const displayName =
-        authUser.displayName || state.profile.name || (lang === 'bn' ? 'ব্যবহারকারী' : 'Player');
-      await publishLeaderboardEntry(authUser.uid, displayName, state.profile.totalXpEarned);
       const rows = await fetchLeaderboardTop(20);
       setLeaderboard(rows);
     } catch {
@@ -88,7 +83,7 @@ export function GardenScreen({
     } finally {
       setLeaderboardLoading(false);
     }
-  }, [authUser, lang, state.profile.name, state.profile.totalXpEarned]);
+  }, [authUser, lang]);
 
   useEffect(() => {
     if (!authUser) {
@@ -148,6 +143,22 @@ export function GardenScreen({
           {tx(UI_COPY.garden.spendableXpNote, lang)} ({tx(UI_COPY.home.level, lang)}{' '}
           {state.profile.level}: {formatUnits(state.profile.xp)}/{LEVEL_XP_STEP} XP)
         </p>
+        <div className="mt-2.5 flex items-start gap-2 rounded-xl bg-[#F5F8FC] border border-[#E6EDF5] px-3 py-2 text-[11px] text-[#4A5568]">
+          <ShieldCheck className="w-4 h-4 text-[#123B70] shrink-0 mt-0.5" strokeWidth={2} />
+          <span>
+            {authUser
+              ? isWalletApiConfigured()
+                ? lang === 'bn'
+                  ? 'ওয়ালেট সার্ভার-যাচাইকৃত (Asia/Dhaka)। উত্তোলন (Withdrawal) স্থায়ীভাবে বন্ধ।'
+                  : 'Wallet verified by server (Asia/Dhaka). Withdrawals are permanently disabled.'
+                : lang === 'bn'
+                  ? 'ক্লায়েন্ট সরাসরি ডেটা লিখতে পারে না। সার্ভার সিঙ্ক চালু করতে Cloudflare Worker URL সেট করুন। উত্তোলন বন্ধ।'
+                  : 'Client writes are locked in Firestore. Set VITE_WALLET_API_URL to activate the Worker. Withdrawals are disabled.'
+              : lang === 'bn'
+                ? 'গেস্ট ব্যালেন্স শুধুমাত্র আপনার ডিভাইসে থাকে এবং কখনো ক্যাশ করা যাবে না। উত্তোলন (Withdrawal) বন্ধ।'
+                : 'Guest balances stay local on this device and are never cashable. Withdrawals are disabled.'}
+          </span>
+        </div>
       </section>
 
       {/* Active Plot Focus Card */}

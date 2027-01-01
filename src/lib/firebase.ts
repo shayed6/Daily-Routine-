@@ -17,8 +17,6 @@ import {
   limit,
   orderBy,
   query,
-  serverTimestamp,
-  setDoc,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 import {
@@ -121,6 +119,16 @@ export interface LeaderboardEntry {
   totalXpEarned: number; // integer hundredths
 }
 
+export interface WalletLedgerEntry {
+  id: string;
+  action: string;
+  refId: string;
+  dhakaDate: string;
+  xpDelta: number;
+  pointsDelta: number;
+  coinsDelta: number;
+}
+
 export async function signInWithGooglePopup() {
   return signInWithPopup(auth, googleProvider);
 }
@@ -137,6 +145,8 @@ export async function signOutAccount() {
   return signOut(auth);
 }
 
+// READ-ONLY: Signed-in owner reads their own wallet/garden doc.
+// All writes are performed strictly by the Cloudflare Worker service account.
 export async function pullProgressFromCloud(
   userId: string
 ): Promise<SyncedProgressPayload | null> {
@@ -157,7 +167,7 @@ export async function pullProgressFromCloud(
       tree: p.tree
         ? {
             speciesId: String(p.tree.speciesId ?? 'tulsi'),
-            waterLevel: Math.max(0, Math.min(100, Math.round(Number(p.tree.waterLevel) || 50))),
+            waterLevel: Math.max(0, Math.min(100, Math.round(Number(p.tree.waterLevel) || 25))),
             wateringsCount: Math.max(
               0,
               Math.min(
@@ -195,82 +205,37 @@ export async function pullProgressFromCloud(
   }
 }
 
-export async function pushProgressToCloud(
+// READ-ONLY: Signed-in owner reads their own immutable wallet audit log.
+export async function fetchWalletLedger(
   userId: string,
-  payload: Omit<SyncedProgressPayload, 'ownerId' | 'walletUnitVersion'>
-): Promise<void> {
-  const path = `users/${userId}/sync/progress`;
-  const totalXp = Math.max(0, Math.min(100000000, Math.round(payload.totalXpEarned)));
-  const sanitizedPlots = payload.plots.slice(0, MAX_GARDEN_PLOTS).map((p, idx) => ({
-    id: String(p.id).slice(0, 64),
-    plotNumber: idx + 1,
-    owned: Boolean(p.owned),
-    landCostPoints: p.owned ? 0 : LAND_COST_POINTS,
-    tree: p.tree
-      ? {
-          speciesId: String(p.tree.speciesId).slice(0, 64),
-          waterLevel: Math.max(0, Math.min(100, Math.round(p.tree.waterLevel))),
-          growthPoints: Math.max(0, Math.min(100, Math.round(p.tree.growthPoints))),
-          wateringsCount: Math.max(
-            0,
-            Math.min(MAX_WATERINGS_TO_GROW, Math.round(p.tree.wateringsCount ?? 0))
-          ),
-          ...(p.tree.lastWateredDate
-            ? { lastWateredDate: String(p.tree.lastWateredDate).slice(0, 20) }
-            : {}),
-          stage: p.tree.stage,
-          plantedAt: String(p.tree.plantedAt).slice(0, 20),
-        }
-      : null,
-  }));
-
-  const sanitizedCollected = payload.collectedTrees.slice(0, 200).map((t) => ({
-    id: String(t.id).slice(0, 64),
-    speciesId: String(t.speciesId).slice(0, 64),
-    plantedAt: String(t.plantedAt).slice(0, 20),
-    collectedAt: String(t.collectedAt).slice(0, 20),
-  }));
-
+  maxItems = 20
+): Promise<WalletLedgerEntry[]> {
+  const path = `users/${userId}/ledger`;
   try {
-    await setDoc(doc(db, 'users', userId, 'sync', 'progress'), {
-      ownerId: userId,
-      walletUnitVersion: WALLET_UNIT_VERSION,
-      level: Math.max(1, Math.min(10000, Math.floor(totalXp / LEVEL_XP_STEP_HUNDREDTHS) + 1)),
-      xp: Math.max(0, Math.min(9999, totalXp % LEVEL_XP_STEP_HUNDREDTHS)),
-      totalXpEarned: totalXp,
-      points: Math.max(0, Math.min(100000000, Math.round(payload.points))),
-      coins: Math.max(0, Math.min(100000000, Math.round(payload.coins))),
-      streakDays: Math.max(0, Math.min(10000, Math.floor(payload.streakDays))),
-      activePlotId: String(payload.activePlotId).slice(0, 64),
-      plots: sanitizedPlots,
-      collectedTrees: sanitizedCollected,
-      updatedAt: serverTimestamp(),
+    const q = query(
+      collection(db, 'users', userId, 'ledger'),
+      orderBy('createdAt', 'desc'),
+      limit(Math.max(1, Math.min(50, maxItems)))
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => {
+      const data = d.data();
+      return {
+        id: d.id,
+        action: String(data.action ?? ''),
+        refId: String(data.refId ?? ''),
+        dhakaDate: String(data.dhakaDate ?? ''),
+        xpDelta: Math.round(Number(data.xpDelta) || 0),
+        pointsDelta: Math.round(Number(data.pointsDelta) || 0),
+        coinsDelta: Math.round(Number(data.coinsDelta) || 0),
+      };
     });
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
+    handleFirestoreError(error, OperationType.LIST, path);
   }
 }
 
-export async function publishLeaderboardEntry(
-  userId: string,
-  displayName: string,
-  totalXpEarned: number
-): Promise<void> {
-  const path = `leaderboard/${userId}`;
-  const cleanName = (displayName || 'Player').trim().slice(0, 60) || 'Player';
-  const safeXp = Math.max(0, Math.min(100000000, Math.round(totalXpEarned)));
-  try {
-    await setDoc(doc(db, 'leaderboard', userId), {
-      ownerId: userId,
-      displayName: cleanName,
-      totalXpEarned: safeXp,
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
-  }
-}
-
+// READ-ONLY: Signed-in users read leaderboard (displayName + totalXpEarned ONLY).
 export async function fetchLeaderboardTop(maxItems = 20): Promise<LeaderboardEntry[]> {
   const path = 'leaderboard';
   try {

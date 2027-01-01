@@ -2,7 +2,7 @@
   "entities": {
     "UserSyncProgress": {
       "title": "UserSyncProgress",
-      "description": "Cloud-synced progress snapshot storing garden plots (max 4), collected trees, coins, points, level, total XP (all stored as integers in hundredths), and streak for an authenticated user.",
+      "description": "Server-authoritative wallet & garden state (XP, level, points, coins in integer hundredths; max 4 plots; collected trees; Asia/Dhaka daily reward tracker). Readable only by the owning user. Writable ONLY by the Cloudflare Worker service account.",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -44,6 +44,9 @@
           "type": "array",
           "description": "Bounded list of up to 200 grown trees moved to the user's collection."
         },
+        "withdrawalsEnabled": {
+          "type": "boolean"
+        },
         "updatedAt": {
           "type": "string",
           "format": "date-time"
@@ -61,12 +64,72 @@
         "activePlotId",
         "plots",
         "collectedTrees",
+        "withdrawalsEnabled",
         "updatedAt"
+      ]
+    },
+    "WalletLedgerEntry": {
+      "title": "WalletLedgerEntry",
+      "description": "Immutable audit log entry written ONLY by the Cloudflare Worker for every wallet/garden transaction. No personal text or amounts supplied by client.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "action": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "refId": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "dhakaDate": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "xpDelta": {
+          "type": "number"
+        },
+        "pointsDelta": {
+          "type": "number"
+        },
+        "coinsDelta": {
+          "type": "number"
+        },
+        "balanceAfterXp": {
+          "type": "number"
+        },
+        "balanceAfterPoints": {
+          "type": "number"
+        },
+        "balanceAfterCoins": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "action",
+        "refId",
+        "dhakaDate",
+        "xpDelta",
+        "pointsDelta",
+        "coinsDelta",
+        "balanceAfterXp",
+        "balanceAfterPoints",
+        "balanceAfterCoins",
+        "createdAt"
       ]
     },
     "LeaderboardEntry": {
       "title": "LeaderboardEntry",
-      "description": "Minimal non-PII leaderboard entry visible to signed-in users only, containing display name and total XP (integer in hundredths).",
+      "description": "Minimal non-PII leaderboard entry readable only by signed-in users, containing display name and total XP (integer hundredths). Writable ONLY by the Cloudflare Worker service account.",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -100,13 +163,19 @@
       "schema": {
         "$ref": "#/entities/UserSyncProgress"
       },
-      "description": "Private per-user sync document storing garden state, collected trees, coins, points, and XP progress (integers in hundredths). Strictly accessible only by the owning authenticated user."
+      "description": "Server-authoritative wallet and garden document. Signed-in owner can READ only; all client writes are denied."
+    },
+    "/users/{userId}/ledger/{entryId}": {
+      "schema": {
+        "$ref": "#/entities/WalletLedgerEntry"
+      },
+      "description": "Immutable per-user wallet transaction log. Signed-in owner can READ only; all client writes are denied."
     },
     "/leaderboard/{userId}": {
       "schema": {
         "$ref": "#/entities/LeaderboardEntry"
       },
-      "description": "Leaderboard collection readable only by signed-in users, exposing only displayName and totalXpEarned (no email, coins, points, or PII). Writable only by the owning user."
+      "description": "Signed-in-only XP leaderboard (displayName and totalXpEarned only). All client writes are denied."
     }
   }
 }

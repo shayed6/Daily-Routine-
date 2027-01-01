@@ -1,7 +1,7 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Global Safety Net (Default Deny)
+    // Global Safety Net (Default Deny for every path not explicitly matched)
     match /{document=**} {
       allow read, write: if false;
     }
@@ -10,12 +10,6 @@ service cloud.firestore {
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
-    function incoming() {
-      return request.resource.data;
-    }
-    function existing() {
-      return resource.data;
-    }
     function isSignedIn() {
       return request.auth != null;
     }
@@ -23,144 +17,30 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
-    // Validation Blueprint for UserSyncProgress (all XP/points/coins stored as integer hundredths)
-    function isValidUserSyncProgress(data, userId) {
-      return data.keys().hasAll([
-        'ownerId',
-        'walletUnitVersion',
-        'level',
-        'xp',
-        'totalXpEarned',
-        'points',
-        'coins',
-        'streakDays',
-        'activePlotId',
-        'plots',
-        'collectedTrees',
-        'updatedAt'
-      ]) &&
-      data.keys().hasOnly([
-        'ownerId',
-        'walletUnitVersion',
-        'level',
-        'xp',
-        'totalXpEarned',
-        'points',
-        'coins',
-        'streakDays',
-        'activePlotId',
-        'plots',
-        'collectedTrees',
-        'updatedAt'
-      ]) &&
-      data.ownerId is string &&
-      data.ownerId == userId &&
-      data.ownerId.size() <= 128 &&
-      data.ownerId.matches('^[a-zA-Z0-9_\\-]+$') &&
-      data.walletUnitVersion is int && data.walletUnitVersion == 2 &&
-      data.level is int && data.level >= 1 && data.level <= 10000 &&
-      data.xp is int && data.xp >= 0 && data.xp <= 9999 &&
-      data.totalXpEarned is int && data.totalXpEarned >= 0 && data.totalXpEarned <= 100000000 &&
-      data.points is int && data.points >= 0 && data.points <= 100000000 &&
-      data.coins is int && data.coins >= 0 && data.coins <= 100000000 &&
-      data.streakDays is int && data.streakDays >= 0 && data.streakDays <= 10000 &&
-      data.activePlotId is string &&
-      data.activePlotId.size() >= 1 &&
-      data.activePlotId.size() <= 64 &&
-      data.activePlotId.matches('^[a-zA-Z0-9_\\-]+$') &&
-      data.plots is list &&
-      data.plots.size() >= 1 &&
-      data.plots.size() <= 4 &&
-      data.plots[0] is map &&
-      data.collectedTrees is list &&
-      data.collectedTrees.size() <= 200 &&
-      (data.collectedTrees.size() == 0 || data.collectedTrees[0] is map) &&
-      data.updatedAt is timestamp &&
-      data.updatedAt == request.time;
-    }
-
-    // Validation Blueprint for LeaderboardEntry (strictly displayName + totalXpEarned only, zero PII)
-    function isValidLeaderboardEntry(data, userId) {
-      return data.keys().hasAll([
-        'ownerId',
-        'displayName',
-        'totalXpEarned',
-        'updatedAt'
-      ]) &&
-      data.keys().hasOnly([
-        'ownerId',
-        'displayName',
-        'totalXpEarned',
-        'updatedAt'
-      ]) &&
-      data.ownerId is string &&
-      data.ownerId == userId &&
-      data.ownerId.size() <= 128 &&
-      data.ownerId.matches('^[a-zA-Z0-9_\\-]+$') &&
-      data.displayName is string &&
-      data.displayName.size() >= 1 &&
-      data.displayName.size() <= 60 &&
-      data.totalXpEarned is int &&
-      data.totalXpEarned >= 0 &&
-      data.totalXpEarned <= 100000000 &&
-      data.updatedAt is timestamp &&
-      data.updatedAt == request.time;
-    }
-
-    // Per-user private cloud sync document (garden, collected trees, coins, points, XP only)
+    // Server-authoritative wallet & garden state (XP, points, coins, plots, collectedTrees).
+    // Signed-in users can READ their own document only.
+    // Client writes are strictly FORBIDDEN — only the Cloudflare Worker service account may write.
     match /users/{userId}/sync/{syncDocId} {
-      allow get: if isOwner(userId) && isValidId(userId) && isValidId(syncDocId);
+      allow get: if isOwner(userId) && isValidId(userId) && syncDocId == 'progress';
       allow list: if false;
-
-      allow create: if isOwner(userId) &&
-        isValidId(userId) &&
-        isValidId(syncDocId) &&
-        syncDocId == 'progress' &&
-        isValidUserSyncProgress(incoming(), userId);
-
-      allow update: if isOwner(userId) &&
-        isValidId(userId) &&
-        isValidId(syncDocId) &&
-        syncDocId == 'progress' &&
-        isValidUserSyncProgress(incoming(), userId) &&
-        incoming().ownerId == existing().ownerId &&
-        incoming().diff(existing()).affectedKeys().hasOnly([
-          'walletUnitVersion',
-          'level',
-          'xp',
-          'totalXpEarned',
-          'points',
-          'coins',
-          'streakDays',
-          'activePlotId',
-          'plots',
-          'collectedTrees',
-          'updatedAt'
-        ]);
-
-      allow delete: if isOwner(userId) && isValidId(userId) && syncDocId == 'progress';
+      allow create, update, delete: if false;
     }
 
-    // Signed-in-only XP Leaderboard (displayName & totalXpEarned only, zero PII)
+    // Immutable per-user wallet transaction audit log.
+    // Signed-in users can READ their own ledger entries only.
+    // Client writes are strictly FORBIDDEN — written only by the Cloudflare Worker.
+    match /users/{userId}/ledger/{entryId} {
+      allow get: if isOwner(userId) && isValidId(userId) && isValidId(entryId);
+      allow list: if isOwner(userId) && isValidId(userId) && resource.data.ownerId == userId;
+      allow create, update, delete: if false;
+    }
+
+    // Signed-in-only XP Leaderboard (displayName & totalXpEarned only, zero PII).
+    // Client writes are strictly FORBIDDEN — updated only by the Cloudflare Worker.
     match /leaderboard/{userId} {
       allow get: if isSignedIn() && isValidId(userId);
       allow list: if isSignedIn() && resource.data.totalXpEarned is int && resource.data.totalXpEarned >= 0;
-
-      allow create: if isOwner(userId) &&
-        isValidId(userId) &&
-        isValidLeaderboardEntry(incoming(), userId);
-
-      allow update: if isOwner(userId) &&
-        isValidId(userId) &&
-        isValidLeaderboardEntry(incoming(), userId) &&
-        incoming().ownerId == existing().ownerId &&
-        incoming().diff(existing()).affectedKeys().hasOnly([
-          'displayName',
-          'totalXpEarned',
-          'updatedAt'
-        ]);
-
-      allow delete: if isOwner(userId) && isValidId(userId);
+      allow create, update, delete: if false;
     }
   }
 }

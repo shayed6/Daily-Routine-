@@ -22,16 +22,15 @@ import { UI_COPY, tx } from './data/translations';
 import { useAppState } from './hooks/useAppState';
 import {
   auth,
-  publishLeaderboardEntry,
   pullProgressFromCloud,
-  pushProgressToCloud,
   signInWithEmail,
   signInWithGooglePopup,
   signOutAccount,
   signUpWithEmail,
   testFirestoreConnection,
 } from './lib/firebase';
-import { MainTab, SubView } from './types/app';
+import { WalletActionPayload, isWalletApiConfigured, sendWalletAction } from './lib/walletApi';
+import { CheckInSlotId, MainTab, SubView, WorkoutEntry, formatUnits } from './types/app';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<MainTab>('home');
@@ -137,39 +136,54 @@ export default function App() {
     showToast(lang === 'bn' ? 'লগআউট সম্পন্ন — অফলাইনে ব্যবহার চালু।' : 'Signed out — continuing locally.');
   }, [lang, showToast]);
 
-  const handlePushCloud = useCallback(async () => {
-    if (!authUser) return;
-    setCloudSyncing(true);
-    setAuthError(null);
-    try {
-      await pushProgressToCloud(authUser.uid, {
-        level: state.profile.level,
-        xp: state.profile.xp,
-        totalXpEarned: state.profile.totalXpEarned,
-        points: state.profile.points,
-        coins: state.profile.coins,
-        streakDays: state.profile.streakDays,
-        activePlotId: state.activePlotId,
-        plots: state.plots,
-        collectedTrees: state.collectedTrees,
-      });
-      await publishLeaderboardEntry(
-        authUser.uid,
-        authUser.displayName || state.profile.name,
-        state.profile.totalXpEarned
-      );
-      app.syncBackupTimestamp();
-      showToast(
-        lang === 'bn'
-          ? 'বাগান, কয়েন ও XP ক্লাউডে সিঙ্ক হয়েছে!'
-          : 'Garden, coins, and XP synced to cloud!'
-      );
-    } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Sync failed');
-    } finally {
-      setCloudSyncing(false);
-    }
-  }, [app, authUser, lang, showToast, state.activePlotId, state.collectedTrees, state.plots, state.profile]);
+  const dispatchWalletAction = useCallback(
+    async (
+      payload: WalletActionPayload,
+      localFallback: () => void,
+      successLabel?: string
+    ) => {
+      if (!authUser) {
+        // Guest mode: stays local in localStorage (never cashable)
+        localFallback();
+        return;
+      }
+      if (!isWalletApiConfigured()) {
+        showToast(
+          lang === 'bn'
+            ? 'সার্ভার ওয়ালেট এখনো সংযুক্ত নয় (VITE_WALLET_API_URL সেট করুন)।'
+            : 'Server wallet Worker is not configured yet (set VITE_WALLET_API_URL).'
+        );
+        return;
+      }
+      setCloudSyncing(true);
+      setAuthError(null);
+      try {
+        const res = await sendWalletAction(payload);
+        app.applyCloudSync(res.wallet);
+        if (successLabel) {
+          showToast(successLabel);
+        } else if (res.coinsDelta > 0) {
+          showToast(
+            lang === 'bn'
+              ? `পানি দেওয়া হয়েছে! +${formatUnits(res.coinsDelta)} কয়েন`
+              : `Watered! +${formatUnits(res.coinsDelta)} coins`
+          );
+        } else if (res.xpDelta > 0) {
+          showToast(
+            lang === 'bn'
+              ? `সার্ভার যাচাইকৃত: +${formatUnits(res.xpDelta)} XP`
+              : `Verified: +${formatUnits(res.xpDelta)} XP`
+          );
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Action rejected';
+        showToast(msg.replace(/_/g, ' '));
+      } finally {
+        setCloudSyncing(false);
+      }
+    },
+    [app, authUser, lang, showToast]
+  );
 
   const handlePullCloud = useCallback(async () => {
     if (!authUser) return;
@@ -179,9 +193,9 @@ export default function App() {
       const cloud = await pullProgressFromCloud(authUser.uid);
       if (cloud) {
         app.applyCloudSync(cloud);
-        showToast(lang === 'bn' ? 'ক্লাউড ডেটা লোড হয়েছে!' : 'Cloud progress loaded!');
+        showToast(lang === 'bn' ? 'সার্ভার থেকে ওয়ালেট লোড হয়েছে!' : 'Wallet loaded from server!');
       } else {
-        showToast(lang === 'bn' ? 'এখনো কোনো ক্লাউড ব্যাকআপ নেই।' : 'No cloud save found yet.');
+        showToast(lang === 'bn' ? 'এখনো কোনো সার্ভার রেকর্ড নেই।' : 'No server wallet record yet.');
       }
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : 'Load failed');
@@ -189,6 +203,90 @@ export default function App() {
       setCloudSyncing(false);
     }
   }, [app, authUser, lang, showToast]);
+
+  const handleCheckIn = useCallback(
+    (slotId: CheckInSlotId) => {
+      void dispatchWalletAction(
+        { action: 'checkin', slotId },
+        () => app.toggleCheckIn(slotId)
+      );
+    },
+    [app, dispatchWalletAction]
+  );
+
+  const handleTogglePlanner = useCallback(
+    (itemId: string) => {
+      void dispatchWalletAction(
+        { action: 'planner_complete', itemId },
+        () => app.togglePlannerItem(itemId)
+      );
+    },
+    [app, dispatchWalletAction]
+  );
+
+  const handleAddWorkout = useCallback(
+    (entry: Omit<WorkoutEntry, 'id'>) => {
+      const entryId = `w-${Date.now()}`;
+      void dispatchWalletAction(
+        { action: 'exercise', entryId },
+        () => app.addWorkout(entry)
+      );
+    },
+    [app, dispatchWalletAction]
+  );
+
+  const handleLogChallenge = useCallback(
+    (eventId: string) => {
+      void dispatchWalletAction(
+        { action: 'challenge', challengeId: eventId },
+        () => app.logEventProgress(eventId)
+      );
+    },
+    [app, dispatchWalletAction]
+  );
+
+  const handleBuyLand = useCallback(
+    (plotId: string) => {
+      void dispatchWalletAction(
+        { action: 'buy_land', plotId },
+        () => app.buyLandPlot(plotId),
+        lang === 'bn' ? 'নতুন জমি কেনা হয়েছে!' : 'Land plot purchased!'
+      );
+    },
+    [app, dispatchWalletAction, lang]
+  );
+
+  const handlePlantTree = useCallback(
+    (plotId: string, speciesId: string) => {
+      void dispatchWalletAction(
+        { action: 'plant_tree', plotId, speciesId },
+        () => app.plantTreeOnPlot(plotId, speciesId),
+        lang === 'bn' ? 'গাছ লাগানো হয়েছে!' : 'Tree planted!'
+      );
+    },
+    [app, dispatchWalletAction, lang]
+  );
+
+  const handleWaterPlot = useCallback(
+    (plotId: string) => {
+      void dispatchWalletAction(
+        { action: 'water_tree', plotId },
+        () => app.waterPlot(plotId)
+      );
+    },
+    [app, dispatchWalletAction]
+  );
+
+  const handleCollectTree = useCallback(
+    (plotId: string) => {
+      void dispatchWalletAction(
+        { action: 'collect_tree', plotId },
+        () => app.collectGrownTree(plotId),
+        lang === 'bn' ? 'গাছ সংগ্রহে রাখা হয়েছে!' : 'Moved tree to collection!'
+      );
+    },
+    [app, dispatchWalletAction, lang]
+  );
 
   const renderScreen = () => {
     if (subView === 'expenses') {
@@ -204,7 +302,7 @@ export default function App() {
       return (
         <ExerciseScreen
           state={state}
-          onAddWorkout={app.addWorkout}
+          onAddWorkout={handleAddWorkout}
           onDeleteWorkout={app.deleteWorkout}
         />
       );
@@ -217,10 +315,10 @@ export default function App() {
           authLoading={authLoading}
           onGoogleSignIn={handleGoogleSignIn}
           onSelectPlot={app.selectPlot}
-          onBuyLand={app.buyLandPlot}
-          onPlantTree={app.plantTreeOnPlot}
-          onWaterPlot={app.waterPlot}
-          onCollectTree={app.collectGrownTree}
+          onBuyLand={handleBuyLand}
+          onPlantTree={handlePlantTree}
+          onWaterPlot={handleWaterPlot}
+          onCollectTree={handleCollectTree}
         />
       );
     }
@@ -264,10 +362,10 @@ export default function App() {
             state={state}
             unreadCount={unreadCount}
             onToggleLanguage={app.toggleLanguage}
-            onToggleCheckIn={app.toggleCheckIn}
-            onTogglePlannerItem={app.togglePlannerItem}
-            onWaterPlot={app.waterPlot}
-            onCollectTree={app.collectGrownTree}
+            onToggleCheckIn={handleCheckIn}
+            onTogglePlannerItem={handleTogglePlanner}
+            onWaterPlot={handleWaterPlot}
+            onCollectTree={handleCollectTree}
             onNavigateTab={handleSelectTab}
             onOpenSubView={handleOpenSubView}
           />
@@ -276,7 +374,7 @@ export default function App() {
         return (
           <PlannerScreen
             state={state}
-            onToggleItem={app.togglePlannerItem}
+            onToggleItem={handleTogglePlanner}
             onSaveItem={app.savePlannerItem}
             onDeleteItem={app.deletePlannerItem}
           />
@@ -286,7 +384,7 @@ export default function App() {
           <EventsScreen
             state={state}
             onToggleJoin={app.toggleJoinEvent}
-            onLogProgress={app.logEventProgress}
+            onLogProgress={handleLogChallenge}
             onClaimReward={app.claimEventReward}
           />
         );
@@ -301,7 +399,6 @@ export default function App() {
             onGoogleSignIn={handleGoogleSignIn}
             onEmailSignIn={handleEmailSignIn}
             onSignOut={handleSignOut}
-            onPushCloud={handlePushCloud}
             onPullCloud={handlePullCloud}
             onOpenSubView={handleOpenSubView}
             onSyncNow={app.syncBackupTimestamp}
