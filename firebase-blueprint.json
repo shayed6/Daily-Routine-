@@ -1,0 +1,112 @@
+{
+  "entities": {
+    "UserSyncProgress": {
+      "title": "UserSyncProgress",
+      "description": "Cloud-synced progress snapshot storing garden plots (max 4), collected trees, coins, points, level, total XP (all stored as integers in hundredths), and streak for an authenticated user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "walletUnitVersion": {
+          "type": "number"
+        },
+        "level": {
+          "type": "number"
+        },
+        "xp": {
+          "type": "number"
+        },
+        "totalXpEarned": {
+          "type": "number"
+        },
+        "points": {
+          "type": "number"
+        },
+        "coins": {
+          "type": "number"
+        },
+        "streakDays": {
+          "type": "number"
+        },
+        "activePlotId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "plots": {
+          "type": "array",
+          "description": "Bounded list of up to 4 garden land plots."
+        },
+        "collectedTrees": {
+          "type": "array",
+          "description": "Bounded list of up to 200 grown trees moved to the user's collection."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "walletUnitVersion",
+        "level",
+        "xp",
+        "totalXpEarned",
+        "points",
+        "coins",
+        "streakDays",
+        "activePlotId",
+        "plots",
+        "collectedTrees",
+        "updatedAt"
+      ]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Minimal non-PII leaderboard entry visible to signed-in users only, containing display name and total XP (integer in hundredths).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "totalXpEarned": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "displayName",
+        "totalXpEarned",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/sync/{syncDocId}": {
+      "schema": {
+        "$ref": "#/entities/UserSyncProgress"
+      },
+      "description": "Private per-user sync document storing garden state, collected trees, coins, points, and XP progress (integers in hundredths). Strictly accessible only by the owning authenticated user."
+    },
+    "/leaderboard/{userId}": {
+      "schema": {
+        "$ref": "#/entities/LeaderboardEntry"
+      },
+      "description": "Leaderboard collection readable only by signed-in users, exposing only displayName and totalXpEarned (no email, coins, points, or PII). Writable only by the owning user."
+    }
+  }
+}

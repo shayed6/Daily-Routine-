@@ -1,0 +1,393 @@
+import React, { useState } from 'react';
+import { Bell, CheckCheck, Languages, Plus, RotateCcw, Tag, Trash2 } from 'lucide-react';
+import { SLOT_LABELS, UI_COPY, tx } from '../../data/translations';
+import { AppSettings, AppState, CATEGORY_COLOR_SWATCHES, Language, formatUnits } from '../../types/app';
+
+interface NotificationsScreenProps {
+  state: AppState;
+  onMarkRead: (id: string) => void;
+  onMarkAllRead: () => void;
+  onClearAll: () => void;
+}
+
+export function NotificationsScreen({
+  state,
+  onMarkRead,
+  onMarkAllRead,
+  onClearAll,
+}: NotificationsScreenProps) {
+  const lang = state.settings.language;
+  const [filter, setFilter] = useState<'all' | 'unread'>('all');
+  const items = state.notifications.filter((n) => filter === 'all' || !n.read);
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="inline-flex p-1 bg-white border border-[#E6EDF5] rounded-xl">
+          <button
+            type="button"
+            onClick={() => setFilter('all')}
+            className={`min-h-[36px] px-3.5 rounded-lg text-xs font-semibold cursor-pointer ${
+              filter === 'all' ? 'bg-[#123B70] text-white' : 'text-[#718096]'
+            }`}
+          >
+            {tx(UI_COPY.notifications.all, lang)}
+          </button>
+          <button
+            type="button"
+            onClick={() => setFilter('unread')}
+            className={`min-h-[36px] px-3.5 rounded-lg text-xs font-semibold cursor-pointer ${
+              filter === 'unread' ? 'bg-[#123B70] text-white' : 'text-[#718096]'
+            }`}
+          >
+            {tx(UI_COPY.notifications.unread, lang)}
+          </button>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={onMarkAllRead}
+            className="min-h-[40px] px-3 rounded-xl bg-white border border-[#E6EDF5] text-xs font-semibold text-[#123B70] inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <CheckCheck className="w-4 h-4" strokeWidth={2} />
+            <span>{tx(UI_COPY.notifications.markAllRead, lang)}</span>
+          </button>
+          <button
+            type="button"
+            onClick={onClearAll}
+            className="min-h-[40px] px-3 rounded-xl bg-white border border-[#E6EDF5] text-xs font-semibold text-[#DC2626] inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <Trash2 className="w-4 h-4" strokeWidth={1.9} />
+            <span>{tx(UI_COPY.notifications.clearAll, lang)}</span>
+          </button>
+        </div>
+      </div>
+
+      <section className="surface-card rounded-2xl overflow-hidden">
+        {items.length === 0 ? (
+          <div className="py-14 px-6 text-center">
+            <Bell className="w-8 h-8 text-[#94A3B8] mx-auto mb-2.5" strokeWidth={1.6} />
+            <p className="text-sm font-medium text-[#718096]">
+              {tx(UI_COPY.notifications.empty, lang)}
+            </p>
+          </div>
+        ) : (
+          <div className="divide-y divide-[#EEF2F7]">
+            {items.map((n) => (
+              <button
+                key={n.id}
+                type="button"
+                onClick={() => onMarkRead(n.id)}
+                className={`w-full text-left p-4 sm:p-5 flex items-start justify-between gap-3 transition-colors cursor-pointer ${
+                  n.read ? 'bg-white' : 'bg-[#F0F6FE]'
+                }`}
+              >
+                <div className="min-w-0">
+                  <div className="text-sm font-bold text-[#172B4D]">{n.title[lang]}</div>
+                  <p className="text-sm text-[#4A5568] mt-0.5 leading-relaxed">{n.body[lang]}</p>
+                </div>
+                <span className="text-xs text-[#718096] whitespace-nowrap shrink-0">
+                  {n.time[lang]}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
+interface SettingsScreenProps {
+  state: AppState;
+  onSetLanguage: (lang: Language) => void;
+  onUpdateSettings: (patch: Partial<AppSettings>) => void;
+  onUpdateDailyXpGoal: (goal: number) => void;
+  onAddCustomCategory: (name: string, color: string) => void;
+  onDeleteCustomCategory: (id: string) => void;
+  onResetDemoData: () => void;
+}
+
+export function SettingsScreen({
+  state,
+  onSetLanguage,
+  onUpdateSettings,
+  onUpdateDailyXpGoal,
+  onAddCustomCategory,
+  onDeleteCustomCategory,
+  onResetDemoData,
+}: SettingsScreenProps) {
+  const lang = state.settings.language;
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [newCatName, setNewCatName] = useState('');
+  const [newCatColor, setNewCatColor] = useState<string>(CATEGORY_COLOR_SWATCHES[0]);
+
+  const handleAddCategory = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newCatName.trim()) return;
+    onAddCustomCategory(newCatName, newCatColor);
+    setNewCatName('');
+  };
+
+  const toggleRow = (label: string, checked: boolean, onChange: (v: boolean) => void) => (
+    <div className="px-5 py-3.5 flex items-center justify-between gap-4">
+      <span className="text-sm font-medium text-[#172B4D]">{label}</span>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        onClick={() => onChange(!checked)}
+        className={`w-12 h-7 rounded-full p-0.5 transition-colors cursor-pointer shrink-0 ${
+          checked ? 'bg-[#18A66A]' : 'bg-[#CBD5E1]'
+        }`}
+      >
+        <span
+          className={`block w-6 h-6 rounded-full bg-white shadow-sm transition-transform ${
+            checked ? 'translate-x-5' : 'translate-x-0'
+          }`}
+        />
+      </button>
+    </div>
+  );
+
+  return (
+    <div className="space-y-5 max-w-3xl">
+      {/* Language */}
+      <section className="surface-card rounded-2xl p-5">
+        <div className="flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <Languages className="w-5 h-5 text-[#123B70]" strokeWidth={1.9} />
+            <span className="text-sm font-bold text-[#172B4D]">
+              {tx(UI_COPY.settings.language, lang)}
+            </span>
+          </div>
+          <div className="inline-flex p-1 bg-[#F5F8FC] rounded-xl">
+            <button
+              type="button"
+              onClick={() => onSetLanguage('bn')}
+              className={`min-h-[38px] px-4 rounded-lg text-xs font-semibold cursor-pointer ${
+                lang === 'bn' ? 'bg-[#123B70] text-white' : 'text-[#4A5568]'
+              }`}
+            >
+              বাংলা
+            </button>
+            <button
+              type="button"
+              onClick={() => onSetLanguage('en')}
+              className={`min-h-[38px] px-4 rounded-lg text-xs font-semibold cursor-pointer ${
+                lang === 'en' ? 'bg-[#123B70] text-white' : 'text-[#4A5568]'
+              }`}
+            >
+              English
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* Reminders */}
+      <section className="surface-card rounded-2xl overflow-hidden">
+        <div className="px-5 py-3.5 border-b border-[#EEF2F7]">
+          <h3 className="text-sm font-bold text-[#172B4D]">
+            {tx(UI_COPY.settings.reminders, lang)}
+          </h3>
+        </div>
+        <div className="divide-y divide-[#EEF2F7]">
+          {toggleRow(
+            tx({ bn: SLOT_LABELS.morning.bn, en: SLOT_LABELS.morning.en }, lang),
+            state.settings.morningReminder,
+            (v) => onUpdateSettings({ morningReminder: v })
+          )}
+          {toggleRow(
+            tx({ bn: SLOT_LABELS.noon.bn, en: SLOT_LABELS.noon.en }, lang),
+            state.settings.noonReminder,
+            (v) => onUpdateSettings({ noonReminder: v })
+          )}
+          {toggleRow(
+            tx({ bn: SLOT_LABELS.afternoon.bn, en: SLOT_LABELS.afternoon.en }, lang),
+            state.settings.afternoonReminder,
+            (v) => onUpdateSettings({ afternoonReminder: v })
+          )}
+          {toggleRow(
+            tx({ bn: SLOT_LABELS.night.bn, en: SLOT_LABELS.night.en }, lang),
+            state.settings.nightReminder,
+            (v) => onUpdateSettings({ nightReminder: v })
+          )}
+          {toggleRow(
+            tx(UI_COPY.settings.gardenAlerts, lang),
+            state.settings.gardenAlerts,
+            (v) => onUpdateSettings({ gardenAlerts: v })
+          )}
+        </div>
+      </section>
+
+      {/* Goals & Budget */}
+      <section className="surface-card rounded-2xl p-5 space-y-4">
+        <div>
+          <div className="flex items-center justify-between text-sm mb-2">
+            <span className="font-semibold text-[#172B4D]">
+              {tx(UI_COPY.settings.dailyGoal, lang)}
+            </span>
+            <span className="font-bold text-[#2468C9] tabular-nums">
+              {formatUnits(state.profile.dailyXpGoal)} XP
+            </span>
+          </div>
+          <input
+            type="range"
+            min={100}
+            max={550}
+            step={25}
+            value={Math.max(100, Math.min(550, state.profile.dailyXpGoal))}
+            onChange={(e) => onUpdateDailyXpGoal(Number(e.target.value))}
+            className="w-full accent-[#2468C9]"
+          />
+        </div>
+
+        <div>
+          <label className="block text-sm font-semibold text-[#172B4D] mb-1.5">
+            {tx(UI_COPY.settings.monthlyBudget, lang)}
+          </label>
+          <input
+            type="number"
+            min={1000}
+            step={500}
+            value={state.settings.monthlyBudget}
+            onChange={(e) =>
+              onUpdateSettings({ monthlyBudget: Math.max(1000, Number(e.target.value) || 0) })
+            }
+            className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#F5F8FC] border border-[#E6EDF5] text-sm tabular-nums"
+          />
+        </div>
+      </section>
+
+      {/* Custom Categories & Color Tags */}
+      <section className="surface-card rounded-2xl p-5 space-y-4">
+        <div>
+          <h3 className="text-sm font-bold text-[#172B4D] flex items-center gap-2">
+            <Tag className="w-4 h-4 text-[#123B70]" strokeWidth={2} />
+            <span>
+              {lang === 'bn' ? 'কাস্টম ক্যাটাগরি ও কালার ট্যাগ' : 'Custom Categories & Color Tags'}
+            </span>
+          </h3>
+          <p className="text-xs text-[#718096] mt-0.5">
+            {lang === 'bn'
+              ? 'প্ল্যানারের টাস্ক ও অভ্যাসের জন্য নিজের ক্যাটাগরি এবং রঙ যোগ করুন।'
+              : 'Create custom categories and color tags for planner tasks and habits.'}
+          </p>
+        </div>
+
+        <form onSubmit={handleAddCategory} className="space-y-3">
+          <div className="flex gap-2">
+            <input
+              type="text"
+              maxLength={24}
+              value={newCatName}
+              onChange={(e) => setNewCatName(e.target.value)}
+              placeholder={lang === 'bn' ? 'যেমন: পরিবার, গবেষণা' : 'e.g. Family, Reading'}
+              className="flex-1 min-h-[44px] px-3.5 rounded-xl bg-[#F5F8FC] border border-[#E6EDF5] text-sm text-[#172B4D] focus:outline-none focus:border-[#2468C9]"
+            />
+            <button
+              type="submit"
+              disabled={!newCatName.trim()}
+              className="min-h-[44px] px-4 rounded-xl bg-[#18A66A] hover:bg-[#148E5B] disabled:opacity-50 text-white text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Plus className="w-4 h-4" strokeWidth={2.2} />
+              <span>{lang === 'bn' ? 'যোগ করুন' : 'Add'}</span>
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2 flex-wrap">
+            {CATEGORY_COLOR_SWATCHES.map((swatch) => {
+              const selected = newCatColor === swatch;
+              return (
+                <button
+                  key={swatch}
+                  type="button"
+                  onClick={() => setNewCatColor(swatch)}
+                  aria-label={`Color ${swatch}`}
+                  style={{ backgroundColor: swatch }}
+                  className={`w-8 h-8 rounded-full transition-transform cursor-pointer ${
+                    selected ? 'ring-2 ring-offset-2 ring-[#123B70] scale-105' : 'hover:scale-105'
+                  }`}
+                />
+              );
+            })}
+          </div>
+        </form>
+
+        <div className="pt-2 border-t border-[#EEF2F7]">
+          {state.customCategories.length === 0 ? (
+            <p className="text-xs text-[#718096] py-2">
+              {lang === 'bn'
+                ? 'এখনো কোনো কাস্টম ক্যাটাগরি যোগ করা হয়নি।'
+                : 'No custom categories added yet.'}
+            </p>
+          ) : (
+            <div className="divide-y divide-[#EEF2F7]">
+              {state.customCategories.map((cat) => (
+                <div key={cat.id} className="py-2.5 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span
+                      className="w-3.5 h-3.5 rounded-full shrink-0"
+                      style={{ backgroundColor: cat.color }}
+                    />
+                    <span className="text-sm font-semibold text-[#172B4D] truncate">
+                      {cat.name}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onDeleteCustomCategory(cat.id)}
+                    aria-label={tx(UI_COPY.planner.delete, lang)}
+                    className="min-h-[40px] min-w-[40px] -mr-2 flex items-center justify-center rounded-xl text-[#94A3B8] hover:text-[#DC2626] cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4" strokeWidth={1.9} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* Reset Sample Data */}
+      <section className="surface-card rounded-2xl p-5">
+        {!confirmReset ? (
+          <button
+            type="button"
+            onClick={() => setConfirmReset(true)}
+            className="min-h-[44px] px-4 rounded-xl bg-[#FEE2E2]/70 hover:bg-[#FEE2E2] text-[#B91C1C] text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
+          >
+            <RotateCcw className="w-4 h-4" strokeWidth={2} />
+            <span>{tx(UI_COPY.settings.resetData, lang)}</span>
+          </button>
+        ) : (
+          <div className="space-y-3">
+            <p className="text-sm font-medium text-[#172B4D]">
+              {tx(UI_COPY.settings.resetConfirm, lang)}
+            </p>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmReset(false)}
+                className="min-h-[44px] px-4 rounded-xl bg-[#F5F8FC] text-sm font-semibold text-[#4A5568] cursor-pointer"
+              >
+                {tx(UI_COPY.planner.cancel, lang)}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onResetDemoData();
+                  setConfirmReset(false);
+                }}
+                className="min-h-[44px] px-4 rounded-xl bg-[#DC2626] text-white text-sm font-semibold cursor-pointer"
+              >
+                {tx(UI_COPY.settings.resetData, lang)}
+              </button>
+            </div>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
