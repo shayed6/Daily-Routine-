@@ -59,13 +59,13 @@ export function PrivacyPolicyScreen({
           </div>
           <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[#123B70]">
             {isBn
-              ? 'ডেইলি রুটিন — গোপনীয়তা নীতি'
-              : 'Daily Routine — Privacy Policy'}
+              ? 'My Day — গোপনীয়তা নীতি'
+              : 'My Day — Privacy Policy'}
           </h1>
           <p className="text-sm text-[#4A5568] leading-relaxed">
             {isBn
-              ? 'এই গোপনীয়তা নীতি স্পষ্টভাবে ব্যাখ্যা করে ডেইলি রুটিন অ্যাপটি আপনার ডিভাইসে কী ডেটা সংরক্ষণ করে, কখন লোকেশন ব্যবহার করে এবং কোন থার্ড-পার্টি সেবাগুলো প্রযুক্তিগত তথ্য গ্রহণ করে।'
-              : 'This Privacy Policy explains what data Daily Routine stores on your device, when location access is used, and which third-party services receive technical request data.'}
+              ? 'এই গোপনীয়তা নীতি স্পষ্টভাবে ব্যাখ্যা করে My Day অ্যাপটি আপনার ডিভাইসে কী ডেটা সংরক্ষণ করে, কখন লোকেশন ব্যবহার করে এবং কোন থার্ড-পার্টি সেবাগুলো প্রযুক্তিগত তথ্য গ্রহণ করে।'
+              : 'This Privacy Policy explains what data My Day stores on your device, when location access is used, and which third-party services receive technical request data.'}
           </p>
           <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#718096] pt-1">
             <CalendarDays className="w-4 h-4 text-[#2468C9]" strokeWidth={2} />
@@ -89,8 +89,8 @@ export function PrivacyPolicyScreen({
           </h2>
           <p className="text-sm text-[#4A5568] leading-relaxed">
             {isBn
-              ? 'ডেইলি রুটিন লগইন ছাড়াই সম্পূর্ণ ব্যবহার করা যায়। আপনার টাস্ক, রুটিন, চেক-ইন, খরচ, ব্যায়াম, GPS রুট ও নোট সবসময় শুধু আপনার ডিভাইসের localStorage-এ সংরক্ষিত থাকে — এগুলো কখনো ক্লাউডে পাঠানো হয় না।'
-              : 'Daily Routine works fully without signing in. Your tasks, routines, check-ins, expenses, workouts, GPS routes, and notes always stay exclusively on your device via localStorage and are never uploaded to the cloud.'}
+              ? 'My Day লগইন ছাড়াই সম্পূর্ণ ব্যবহার করা যায়। আপনার টাস্ক, রুটিন, চেক-ইন, পানি গ্রহণ ও রিমাইন্ডার, খরচ, ব্যায়াম, GPS রুট ও নোট সবসময় শুধু আপনার ডিভাইসের localStorage-এ সংরক্ষিত থাকে — এগুলো কখনো ক্লাউডে পাঠানো হয় না।'
+              : 'My Day works fully without signing in. Your tasks, routines, check-ins, water intake and reminders, expenses, workouts, GPS routes, and notes always stay exclusively on your device via localStorage and are never uploaded to the cloud.'}
           </p>
           <ul className="list-disc pl-5 text-sm text-[#4A5568] space-y-1.5 pt-1">
             <li>
@@ -208,6 +208,14 @@ export function PrivacyPolicyScreen({
                   : 'Webfonts (Hind Siliguri and Plus Jakarta Sans) are loaded from Google Fonts, which receives standard technical request data such as your IP address and browser user-agent.'}
               </p>
             </div>
+            <div className="rounded-xl bg-[#F5F8FC] border border-[#E6EDF5] p-3.5">
+              <div className="text-sm font-bold text-[#123B70]">Gemini AI API (Optional Journal Reflection Prompts)</div>
+              <p className="text-xs sm:text-sm text-[#4A5568] mt-1 leading-relaxed">
+                {isBn
+                  ? 'আপনি যখন গ্রোথ সেন্টারে "প্রম্পট তৈরি করুন" বাটনে চাপেন, তখন শুধু নির্বাচিত মুড, ঐচ্ছিক ছোট নোট এবং সাধারণ পরিসংখ্যান (সম্পন্নের হার, চেক-ইন সংখ্যা, ব্যায়ামের মিনিট ও স্ট্রিক) আমাদের সার্ভারের মাধ্যমে Gemini API-তে পাঠানো হয়। আপনার ইমেইল, খরচ বা GPS রুট কখনোই পাঠানো হয় না।'
+                  : 'Only when you tap "Generate Prompts" in Growth Center, your selected mood, optional short note, and anonymized progress counts (completion %, check-ins, workout minutes, water intake, and streak) are sent through our server to the Gemini API. Your email, expenses, and GPS routes are never sent.'}
+              </p>
+            </div>
           </div>
         </section>
 
@@ -223,8 +231,8 @@ export function PrivacyPolicyScreen({
           </h2>
           <p className="text-sm text-[#4A5568] leading-relaxed">
             {isBn
-              ? 'ডেইলি রুটিনে কোনো বিজ্ঞাপন SDK, অ্যানালিটিক্স ট্র্যাকার, পেমেন্ট প্রসেসর বা নিজস্ব পুশ নোটিফিকেশন সার্ভার নেই। আপনার ব্যক্তিগত খরচ, টাস্ক, জার্নাল নোট বা GPS রুট কখনোই ক্লাউড ডেটাবেসে পাঠানো হয় না।'
-              : 'Daily Routine contains no advertising SDKs, no analytics trackers, no payment processors, and no custom push notification server. Your personal expenses, tasks, journal notes, and GPS workout routes are never sent to the cloud database.'}
+              ? 'My Day অ্যাপে কোনো বিজ্ঞাপন SDK, অ্যানালিটিক্স ট্র্যাকার, পেমেন্ট প্রসেসর বা নিজস্ব পুশ নোটিফিকেশন সার্ভার নেই। আপনার ব্যক্তিগত খরচ, টাস্ক, জার্নাল নোট বা GPS রুট কখনোই ক্লাউড ডেটাবেসে পাঠানো হয় না।'
+              : 'My Day contains no advertising SDKs, no analytics trackers, no payment processors, and no custom push notification server. Your personal expenses, tasks, journal notes, and GPS workout routes are never sent to the cloud database.'}
           </p>
         </section>
 

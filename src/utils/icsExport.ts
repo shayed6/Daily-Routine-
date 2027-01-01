@@ -1,4 +1,4 @@
-import { PlannerItem } from '../types/app';
+import { PlannerItem, WaterReminder } from '../types/app';
 
 export type IcsExportScope = 'routines' | 'all' | 'selectedDate';
 
@@ -98,13 +98,13 @@ export function doesPlannerItemMatchDate(item: PlannerItem, iso: string): boolea
 
 export function buildPlannerIcs(
   items: PlannerItem[],
-  calendarName = 'Daily Routine Planner'
+  calendarName = 'My Day Planner'
 ): string {
   const dtStamp = formatUtcTimestamp(new Date());
   const lines: string[] = [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
-    'PRODID:-//Daily Routine//Planner Routines//EN',
+    'PRODID:-//My Day//Planner Routines//EN',
     'CALSCALE:GREGORIAN',
     'METHOD:PUBLISH',
     `X-WR-CALNAME:${escapeIcsText(calendarName)}`,
@@ -155,6 +155,65 @@ export function buildPlannerIcs(
 
   lines.push('END:VCALENDAR');
 
+  return lines.map(foldIcsLine).join('\r\n') + '\r\n';
+}
+
+export function buildWaterScheduleIcs(
+  reminders: WaterReminder[],
+  goalMl: number,
+  glassSizeMl: number,
+  todayISO: string,
+  lang: 'bn' | 'en' = 'en'
+): string {
+  const activeReminders = reminders
+    .filter((r) => r.enabled && /^\d{2}:\d{2}$/.test(r.time))
+    .slice()
+    .sort((a, b) => a.time.localeCompare(b.time));
+
+  const dtStamp = formatUtcTimestamp(new Date());
+  const calName = lang === 'bn' ? 'My Day — পানি পানের সময়সূচি' : 'My Day — Water Reminders';
+  const lines: string[] = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//My Day//Water Reminders//EN',
+    'CALSCALE:GREGORIAN',
+    'METHOD:PUBLISH',
+    `X-WR-CALNAME:${escapeIcsText(calName)}`,
+  ];
+
+  const summary =
+    lang === 'bn'
+      ? `পানি পান করুন (${glassSizeMl} মিলি)`
+      : `Drink water (${glassSizeMl} ml)`;
+  const description =
+    lang === 'bn'
+      ? `My Day দৈনিক পানির লক্ষ্য: ${goalMl} মিলি। এখন ১ গ্লাস (${glassSizeMl} মিলি) পানি পান করুন।`
+      : `My Day daily hydration goal: ${goalMl} ml. Have 1 glass (${glassSizeMl} ml) of water.`;
+
+  for (const reminder of activeReminders) {
+    const start = parseLocalDateTime(todayISO, reminder.time);
+    const end = new Date(start.getTime() + 5 * 60 * 1000);
+    const safeId = reminder.id.replace(/[^a-zA-Z0-9_-]/g, '');
+
+    lines.push('BEGIN:VEVENT');
+    lines.push(`UID:water-${safeId}-${reminder.time.replace(':', '')}@myday.app`);
+    lines.push(`DTSTAMP:${dtStamp}`);
+    lines.push(`DTSTART:${formatLocalDateTime(start)}`);
+    lines.push(`DTEND:${formatLocalDateTime(end)}`);
+    lines.push('RRULE:FREQ=DAILY');
+    lines.push(`SUMMARY:${escapeIcsText(summary)}`);
+    lines.push(`DESCRIPTION:${escapeIcsText(description)}`);
+    lines.push('CATEGORIES:Health,Hydration');
+    lines.push('STATUS:CONFIRMED');
+    lines.push('BEGIN:VALARM');
+    lines.push('TRIGGER:-PT0M');
+    lines.push('ACTION:DISPLAY');
+    lines.push(`DESCRIPTION:${escapeIcsText(summary)}`);
+    lines.push('END:VALARM');
+    lines.push('END:VEVENT');
+  }
+
+  lines.push('END:VCALENDAR');
   return lines.map(foldIcsLine).join('\r\n') + '\r\n';
 }
 

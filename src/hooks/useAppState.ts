@@ -11,6 +11,8 @@ import {
   CHECKIN_DAILY_CAP,
   CHECKIN_XP_REWARD,
   CheckInSlotId,
+  DEFAULT_WATER_GLASS_ML,
+  DEFAULT_WATER_GOAL_ML,
   DailyRewardTracker,
   EXERCISE_DAILY_CAP,
   EXERCISE_XP_REWARD,
@@ -22,6 +24,10 @@ import {
   PLANNER_XP_REWARD,
   PlannerItem,
   WALLET_UNIT_VERSION,
+  WATER_GOAL_ACTION_KEY,
+  WaterLogEntry,
+  WaterReminder,
+  WaterState,
   WorkoutEntry,
   formatUnits,
 } from '../types/app';
@@ -70,6 +76,85 @@ function ensureDailyTracker(tracker: DailyRewardTracker | undefined, todayISO: s
     exerciseCount: 0,
     challengeCount: 0,
   };
+}
+
+export function normalizeWaterState(raw: WaterState | undefined, todayISO: string): WaterState {
+  const goalMl = Math.max(250, Math.min(10000, Math.round(Number(raw?.goalMl) || DEFAULT_WATER_GOAL_ML)));
+  const glassSizeMl = Math.max(50, Math.min(2000, Math.round(Number(raw?.glassSizeMl) || DEFAULT_WATER_GLASS_ML)));
+  const wakeTime = raw?.wakeTime && /^\d{2}:\d{2}$/.test(raw.wakeTime) ? raw.wakeTime : '07:00';
+  const sleepTime = raw?.sleepTime && /^\d{2}:\d{2}$/.test(raw.sleepTime) ? raw.sleepTime : '23:00';
+  const intervalMinutes = Math.max(15, Math.min(480, Math.round(Number(raw?.intervalMinutes) || 120)));
+  const reminders: WaterReminder[] = Array.isArray(raw?.reminders)
+    ? raw.reminders
+        .filter((r) => r && typeof r.time === 'string' && /^\d{2}:\d{2}$/.test(r.time))
+        .map((r) => ({
+          id: typeof r.id === 'string' && r.id ? r.id : `wr-${r.time.replace(':', '')}`,
+          time: r.time,
+          enabled: Boolean(r.enabled),
+        }))
+        .sort((a, b) => a.time.localeCompare(b.time))
+    : [];
+
+  const history: Record<string, number> = {};
+  if (raw?.history && typeof raw.history === 'object') {
+    for (const [k, v] of Object.entries(raw.history)) {
+      if (/^\d{4}-\d{2}-\d{2}$/.test(k)) {
+        const val = Math.max(0, Math.round(Number(v) || 0));
+        if (val > 0) history[k] = val;
+      }
+    }
+  }
+
+  const prevDate = raw?.todayDate;
+  const rawLogs: WaterLogEntry[] = Array.isArray(raw?.logs)
+    ? raw.logs.filter((l) => l && Number.isFinite(l.amountMl) && l.amountMl > 0)
+    : [];
+
+  if (prevDate && prevDate !== todayISO) {
+    const prevTotal = rawLogs.reduce((sum, l) => sum + Math.round(l.amountMl), 0);
+    if (prevTotal > 0) {
+      history[prevDate] = prevTotal;
+    }
+    return {
+      todayDate: todayISO,
+      goalMl,
+      glassSizeMl,
+      wakeTime,
+      sleepTime,
+      intervalMinutes,
+      reminders,
+      logs: [],
+      history,
+      awardedDates: Array.isArray(raw?.awardedDates) ? raw.awardedDates.slice(-60) : [],
+      notificationsEnabled: Boolean(raw?.notificationsEnabled),
+      alertedReminderKeys: [],
+      dismissedMissedKeys: [],
+    };
+  }
+
+  return {
+    todayDate: todayISO,
+    goalMl,
+    glassSizeMl,
+    wakeTime,
+    sleepTime,
+    intervalMinutes,
+    reminders,
+    logs: rawLogs,
+    history,
+    awardedDates: Array.isArray(raw?.awardedDates) ? raw.awardedDates.slice(-60) : [],
+    notificationsEnabled: Boolean(raw?.notificationsEnabled),
+    alertedReminderKeys: Array.isArray(raw?.alertedReminderKeys)
+      ? raw.alertedReminderKeys.filter((k) => typeof k === 'string' && k.startsWith(`${todayISO}_`))
+      : [],
+    dismissedMissedKeys: Array.isArray(raw?.dismissedMissedKeys)
+      ? raw.dismissedMissedKeys.filter((k) => typeof k === 'string' && k.startsWith(`${todayISO}_`))
+      : [],
+  };
+}
+
+function getTodayWaterTotal(logs: WaterLogEntry[]): number {
+  return logs.reduce((sum, entry) => sum + Math.max(0, Math.round(entry.amountMl)), 0);
 }
 
 function earnXp(
@@ -390,6 +475,7 @@ function normalizeLoadedState(parsed: AppState): AppState {
     journalNotes: Array.isArray(parsed.journalNotes) ? parsed.journalNotes : [],
     notifications: Array.isArray(parsed.notifications) ? parsed.notifications : [],
     customCategories: Array.isArray(parsed.customCategories) ? parsed.customCategories : [],
+    water: normalizeWaterState(parsed.water, todayISO),
   };
 
   return applyDerivedStats(normalized, todayISO, 0);
@@ -438,6 +524,20 @@ export function useAppState(
       // Ignore quota errors gracefully
     }
   }, [state]);
+
+  // Automatic local-midnight rollover check for water intake & daily check-ins/rewards
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const todayISO = getTodayISO();
+      setState((prev) => {
+        const waterOutdated = prev.water && prev.water.todayDate !== todayISO;
+        const dailyOutdated = prev.dailyRewards.date !== todayISO;
+        if (!waterOutdated && !dailyOutdated) return prev;
+        return normalizeLoadedState(prev);
+      });
+    }, 30000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const logActivity = (
     activities: ActivityEntry[],
@@ -1072,6 +1172,277 @@ export function useAppState(
     [onNotify, state.settings.language]
   );
 
+  // ===== 5. WATER INTAKE (device-only storage; 0.25 XP once/day on goal within planner limit) =====
+  const addWaterLog = useCallback(
+    (amountMl: number) => {
+      const safeAmount = Math.round(Number(amountMl) || 0);
+      if (safeAmount <= 0 || safeAmount > 5000) return;
+
+      setState((prev) => {
+        const todayISO = getTodayISO();
+        const water = normalizeWaterState(prev.water, todayISO);
+        const now = new Date();
+        const time = `${String(now.getHours()).padStart(2, '0')}:${String(
+          now.getMinutes()
+        ).padStart(2, '0')}`;
+        const newEntry: WaterLogEntry = {
+          id: `wl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          amountMl: safeAmount,
+          time,
+          timestamp: now.getTime(),
+        };
+        const nextLogs = [...water.logs, newEntry];
+        const prevTotal = getTodayWaterTotal(water.logs);
+        const nextTotal = prevTotal + safeAmount;
+        const nextHistory = { ...water.history, [todayISO]: nextTotal };
+
+        const tracker = ensureDailyTracker(prev.dailyRewards, todayISO);
+        const reachedGoal = nextTotal >= water.goalMl;
+        const alreadyAwarded =
+          water.awardedDates.includes(todayISO) ||
+          tracker.plannerItemIds.includes(WATER_GOAL_ACTION_KEY);
+        const capReached = tracker.plannerItemIds.length >= PLANNER_DAILY_CAP;
+        const shouldAwardXp = reachedGoal && !alreadyAwarded && !capReached;
+
+        const nextTracker = shouldAwardXp
+          ? { ...tracker, plannerItemIds: [...tracker.plannerItemIds, WATER_GOAL_ACTION_KEY] }
+          : tracker;
+        const nextAwardedDates = shouldAwardXp
+          ? [...water.awardedDates, todayISO].slice(-60)
+          : water.awardedDates;
+        const nextProfile = shouldAwardXp
+          ? earnXp(prev.profile, PLANNER_XP_REWARD)
+          : prev.profile;
+
+        if (shouldAwardXp && onCloudXpAward) {
+          queueMicrotask(() => onCloudXpAward('planner', WATER_GOAL_ACTION_KEY));
+        }
+
+        if (onNotify) {
+          const lang = prev.settings.language;
+          const msg = shouldAwardXp
+            ? lang === 'bn'
+              ? `দৈনিক পানির লক্ষ্য পূর্ণ! +${formatUnits(PLANNER_XP_REWARD)} XP (${nextTracker.plannerItemIds.length}/${PLANNER_DAILY_CAP})`
+              : `Daily water goal reached! +${formatUnits(PLANNER_XP_REWARD)} XP (${nextTracker.plannerItemIds.length}/${PLANNER_DAILY_CAP})`
+            : reachedGoal && prevTotal < water.goalMl && capReached && !alreadyAwarded
+              ? lang === 'bn'
+                ? `পানির লক্ষ্য পূর্ণ! (আজকের ${PLANNER_DAILY_CAP}টি XP সীমা পূর্ণ)`
+                : `Water goal reached! (Daily limit of ${PLANNER_DAILY_CAP} reached)`
+              : lang === 'bn'
+                ? `+${safeAmount} মিলি পানি যোগ হয়েছে`
+                : `Added +${safeAmount} ml water`;
+          queueMicrotask(() => onNotify(msg));
+        }
+
+        return applyDerivedStats(
+          {
+            ...prev,
+            profile: nextProfile,
+            dailyRewards: nextTracker,
+            water: {
+              ...water,
+              logs: nextLogs,
+              history: nextHistory,
+              awardedDates: nextAwardedDates,
+            },
+            activities: shouldAwardXp
+              ? logActivity(
+                  prev.activities,
+                  prev.settings.language,
+                  prev.settings.language === 'bn'
+                    ? 'দৈনিক পানির লক্ষ্য সম্পন্ন'
+                    : 'Daily water goal reached',
+                  `${nextTotal}/${water.goalMl} ml · +${formatUnits(PLANNER_XP_REWARD)} XP`,
+                  'routine',
+                  PLANNER_XP_REWARD
+                )
+              : prev.activities,
+          },
+          todayISO,
+          shouldAwardXp ? PLANNER_XP_REWARD : 0
+        );
+      });
+    },
+    [onNotify, onCloudXpAward]
+  );
+
+  const undoLastWaterLog = useCallback(() => {
+    setState((prev) => {
+      const todayISO = getTodayISO();
+      const water = normalizeWaterState(prev.water, todayISO);
+      if (water.logs.length === 0) return prev;
+      const nextLogs = water.logs.slice(0, -1);
+      const nextTotal = getTodayWaterTotal(nextLogs);
+      const nextHistory = { ...water.history };
+      if (nextTotal > 0) nextHistory[todayISO] = nextTotal;
+      else delete nextHistory[todayISO];
+      if (onNotify) {
+        const lang = prev.settings.language;
+        queueMicrotask(() =>
+          onNotify(lang === 'bn' ? 'সর্বশেষ এন্ট্রি বাতিল করা হয়েছে' : 'Last water entry undone')
+        );
+      }
+      return {
+        ...prev,
+        water: { ...water, logs: nextLogs, history: nextHistory },
+      };
+    });
+  }, [onNotify]);
+
+  const deleteWaterLog = useCallback((id: string) => {
+    setState((prev) => {
+      const todayISO = getTodayISO();
+      const water = normalizeWaterState(prev.water, todayISO);
+      const nextLogs = water.logs.filter((l) => l.id !== id);
+      const nextTotal = getTodayWaterTotal(nextLogs);
+      const nextHistory = { ...water.history };
+      if (nextTotal > 0) nextHistory[todayISO] = nextTotal;
+      else delete nextHistory[todayISO];
+      return {
+        ...prev,
+        water: { ...water, logs: nextLogs, history: nextHistory },
+      };
+    });
+  }, []);
+
+  const updateWaterSettings = useCallback(
+    (
+      patch: Partial<
+        Pick<
+          WaterState,
+          'goalMl' | 'glassSizeMl' | 'wakeTime' | 'sleepTime' | 'intervalMinutes' | 'notificationsEnabled'
+        >
+      >
+    ) => {
+      setState((prev) => {
+        const todayISO = getTodayISO();
+        const water = normalizeWaterState(prev.water, todayISO);
+        const nextGoal =
+          patch.goalMl !== undefined
+            ? Math.max(250, Math.min(10000, Math.round(Number(patch.goalMl) || DEFAULT_WATER_GOAL_ML)))
+            : water.goalMl;
+        const nextGlass =
+          patch.glassSizeMl !== undefined
+            ? Math.max(50, Math.min(2000, Math.round(Number(patch.glassSizeMl) || DEFAULT_WATER_GLASS_ML)))
+            : water.glassSizeMl;
+        const nextInterval =
+          patch.intervalMinutes !== undefined
+            ? Math.max(15, Math.min(480, Math.round(Number(patch.intervalMinutes) || 120)))
+            : water.intervalMinutes;
+        return {
+          ...prev,
+          water: {
+            ...water,
+            goalMl: nextGoal,
+            glassSizeMl: nextGlass,
+            wakeTime: patch.wakeTime && /^\d{2}:\d{2}$/.test(patch.wakeTime) ? patch.wakeTime : water.wakeTime,
+            sleepTime: patch.sleepTime && /^\d{2}:\d{2}$/.test(patch.sleepTime) ? patch.sleepTime : water.sleepTime,
+            intervalMinutes: nextInterval,
+            notificationsEnabled:
+              patch.notificationsEnabled !== undefined
+                ? patch.notificationsEnabled
+                : water.notificationsEnabled,
+          },
+        };
+      });
+    },
+    []
+  );
+
+  const setWaterReminders = useCallback((reminders: WaterReminder[]) => {
+    setState((prev) => {
+      const todayISO = getTodayISO();
+      const water = normalizeWaterState(prev.water, todayISO);
+      const unique = new Map<string, WaterReminder>();
+      for (const r of reminders) {
+        if (/^\d{2}:\d{2}$/.test(r.time)) {
+          unique.set(r.time, {
+            id: r.id || `wr-${r.time.replace(':', '')}-${Math.random().toString(36).slice(2, 5)}`,
+            time: r.time,
+            enabled: Boolean(r.enabled),
+          });
+        }
+      }
+      const sorted = Array.from(unique.values()).sort((a, b) => a.time.localeCompare(b.time));
+      return {
+        ...prev,
+        water: { ...water, reminders: sorted },
+      };
+    });
+  }, []);
+
+  const addWaterReminder = useCallback((time: string) => {
+    if (!/^\d{2}:\d{2}$/.test(time)) return;
+    setState((prev) => {
+      const todayISO = getTodayISO();
+      const water = normalizeWaterState(prev.water, todayISO);
+      if (water.reminders.some((r) => r.time === time)) return prev;
+      const nextReminders = [
+        ...water.reminders,
+        { id: `wr-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`, time, enabled: true },
+      ].sort((a, b) => a.time.localeCompare(b.time));
+      return {
+        ...prev,
+        water: { ...water, reminders: nextReminders },
+      };
+    });
+  }, []);
+
+  const removeWaterReminder = useCallback((id: string) => {
+    setState((prev) => {
+      const todayISO = getTodayISO();
+      const water = normalizeWaterState(prev.water, todayISO);
+      return {
+        ...prev,
+        water: { ...water, reminders: water.reminders.filter((r) => r.id !== id) },
+      };
+    });
+  }, []);
+
+  const toggleWaterReminder = useCallback((id: string) => {
+    setState((prev) => {
+      const todayISO = getTodayISO();
+      const water = normalizeWaterState(prev.water, todayISO);
+      return {
+        ...prev,
+        water: {
+          ...water,
+          reminders: water.reminders.map((r) =>
+            r.id === id ? { ...r, enabled: !r.enabled } : r
+          ),
+        },
+      };
+    });
+  }, []);
+
+  const markWaterReminderAlerted = useCallback((key: string) => {
+    setState((prev) => {
+      const todayISO = getTodayISO();
+      const water = normalizeWaterState(prev.water, todayISO);
+      if (water.alertedReminderKeys.includes(key)) return prev;
+      return {
+        ...prev,
+        water: {
+          ...water,
+          alertedReminderKeys: [...water.alertedReminderKeys, key].slice(-64),
+        },
+      };
+    });
+  }, []);
+
+  const dismissMissedWaterReminders = useCallback((keys: string[]) => {
+    if (keys.length === 0) return;
+    setState((prev) => {
+      const todayISO = getTodayISO();
+      const water = normalizeWaterState(prev.water, todayISO);
+      const merged = Array.from(new Set([...water.dismissedMissedKeys, ...keys])).slice(-64);
+      return {
+        ...prev,
+        water: { ...water, dismissedMissedKeys: merged },
+      };
+    });
+  }, []);
+
   const resetAllData = useCallback(() => {
     const lang = state.settings.language;
     const fresh = createInitialState(lang);
@@ -1111,6 +1482,16 @@ export function useAppState(
     updateDailyXpGoal,
     addCustomCategory,
     deleteCustomCategory,
+    addWaterLog,
+    undoLastWaterLog,
+    deleteWaterLog,
+    updateWaterSettings,
+    setWaterReminders,
+    addWaterReminder,
+    removeWaterReminder,
+    toggleWaterReminder,
+    markWaterReminderAlerted,
+    dismissMissedWaterReminders,
     resetAllData,
   };
 }

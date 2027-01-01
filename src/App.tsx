@@ -5,6 +5,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AuthModal } from './components/auth/AuthModal';
+import { SplashScreen } from './components/brand/SplashScreen';
 import { AppShell } from './components/layout/AppShell';
 import { AdminScreen } from './components/screens/AdminScreen';
 import { EventsScreen } from './components/screens/EventsScreen';
@@ -20,10 +21,12 @@ import {
 import { PlannerScreen } from './components/screens/PlannerScreen';
 import { PrivacyPolicyScreen } from './components/screens/PrivacyPolicyScreen';
 import { ProfileScreen } from './components/screens/ProfileScreen';
-import { UI_COPY, tx } from './data/translations';
-import { CloudXpCallback, useAppState } from './hooks/useAppState';
+import { WaterScreen } from './components/screens/WaterScreen';
+import { UI_COPY, getTodayISO, tx } from './data/translations';
+import { CloudXpCallback, normalizeWaterState, useAppState } from './hooks/useAppState';
 import { useAuth } from './hooks/useAuth';
 import { LEVEL_XP_STEP_HUNDREDTHS, MainTab, SubView } from './types/app';
+import { getTodayWaterMl } from './utils/water';
 
 function isPrivacyPath(): boolean {
   return window.location.pathname.replace(/\/+$/, '') === '/privacy';
@@ -40,6 +43,7 @@ export default function App() {
   );
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [showSplash, setShowSplash] = useState<boolean>(() => !isPrivacyPath());
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -80,6 +84,50 @@ export default function App() {
       void authState.awardCloudXp(actionType, actionKey);
     };
   }, [authState.awardCloudXp]);
+
+  // Open-app Water Intake reminder monitor (triggers browser notification & toast)
+  const waterState = normalizeWaterState(state.water, getTodayISO());
+  useEffect(() => {
+    const checkReminders = () => {
+      const now = new Date();
+      const todayISO = getTodayISO();
+      const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+      const water = normalizeWaterState(state.water, todayISO);
+      if (getTodayWaterMl(water) >= water.goalMl) return;
+
+      for (const rem of water.reminders) {
+        if (!rem.enabled || rem.time !== hhmm) continue;
+        const key = `${todayISO}_${rem.time}`;
+        if (water.alertedReminderKeys.includes(key)) continue;
+
+        app.markWaterReminderAlerted(key);
+        const title = lang === 'bn' ? 'পানি পানের সময় হয়েছে' : 'Time to drink water';
+        const body =
+          lang === 'bn'
+            ? `১ গ্লাস (${water.glassSizeMl} মিলি) পানি পান করুন।`
+            : `Have 1 glass (${water.glassSizeMl} ml) of water.`;
+
+        if (
+          water.notificationsEnabled &&
+          typeof window !== 'undefined' &&
+          'Notification' in window &&
+          Notification.permission === 'granted'
+        ) {
+          try {
+            new Notification(title, { body });
+          } catch {
+            showToast(`${title} — ${body}`);
+          }
+        } else {
+          showToast(`${title} — ${body}`);
+        }
+      }
+    };
+
+    checkReminders();
+    const id = window.setInterval(checkReminders, 20000);
+    return () => window.clearInterval(id);
+  }, [state.water, lang, app.markWaterReminderAlerted, showToast]);
 
   const unreadCount = state.notifications.filter((n) => !n.read).length;
 
@@ -187,12 +235,31 @@ export default function App() {
         />
       );
     }
+    if (subView === 'water') {
+      return (
+        <WaterScreen
+          state={state}
+          water={waterState}
+          onAddWater={app.addWaterLog}
+          onUndoLast={app.undoLastWaterLog}
+          onDeleteLog={app.deleteWaterLog}
+          onUpdateSettings={app.updateWaterSettings}
+          onSetReminders={app.setWaterReminders}
+          onAddReminder={app.addWaterReminder}
+          onRemoveReminder={app.removeWaterReminder}
+          onToggleReminder={app.toggleWaterReminder}
+          onDismissMissed={app.dismissMissedWaterReminders}
+          onNotify={showToast}
+        />
+      );
+    }
     if (subView === 'growth') {
       return (
         <GrowthCenterScreen
           state={state}
           onAddNote={app.addJournalNote}
           onDeleteNote={app.deleteJournalNote}
+          onOpenSubView={handleOpenSubView}
         />
       );
     }
@@ -217,6 +284,7 @@ export default function App() {
           onDeleteCustomCategory={app.deleteCustomCategory}
           onResetAllData={app.resetAllData}
           onOpenPrivacy={() => handleOpenSubView('privacy')}
+          onPreviewSplash={() => setShowSplash(true)}
         />
       );
     }
@@ -231,6 +299,7 @@ export default function App() {
             onToggleLanguage={app.toggleLanguage}
             onToggleCheckIn={app.toggleCheckIn}
             onTogglePlannerItem={app.togglePlannerItem}
+            onAddWater={app.addWaterLog}
             onNavigateTab={handleSelectTab}
             onOpenSubView={handleOpenSubView}
           />
@@ -313,6 +382,11 @@ export default function App() {
             showToast(lang === 'bn' ? 'সফলভাবে লগইন হয়েছে' : 'Signed in successfully');
           }
         }}
+      />
+
+      <SplashScreen
+        visible={showSplash}
+        onFinish={() => setShowSplash(false)}
       />
     </>
   );

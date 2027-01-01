@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { formatAuthError } from '../../hooks/useAuth';
 import { Language } from '../../types/app';
+import { MyDayBrandMark } from '../brand/MyDayLogo';
 
 export type AuthModalMode = 'login' | 'signup' | 'forgot';
 
@@ -141,25 +142,32 @@ export function AuthModal({
       <div className="w-full max-w-md bg-white rounded-3xl shadow-2xl border border-[#E6EDF5] overflow-hidden">
         {/* Header */}
         <div className="px-6 pt-5 pb-3 flex items-start justify-between gap-3">
-          <div>
-            <h2 id="auth-modal-title" className="text-xl font-bold text-[#123B70]">
-              {mode === 'login'
-                ? isBn
-                  ? 'লগইন করুন'
-                  : 'Sign In'
-                : mode === 'signup'
+          <div className="flex items-start gap-3 min-w-0">
+            <MyDayBrandMark size={42} className="shrink-0 mt-0.5" />
+            <div className="min-w-0">
+              <div className="text-[11px] font-bold tracking-wide text-[#718096]">
+                <span className="text-[#123B70]">My</span>{' '}
+                <span className="text-[#18A66A]">Day</span> · Plan • Track • Grow
+              </div>
+              <h2 id="auth-modal-title" className="text-xl font-bold text-[#123B70] leading-tight mt-0.5">
+                {mode === 'login'
                   ? isBn
-                    ? 'নতুন অ্যাকাউন্ট তৈরি করুন'
-                    : 'Create Account'
-                  : isBn
-                    ? 'পাসওয়ার্ড রিসেট'
-                    : 'Reset Password'}
-            </h2>
-            <p className="text-xs text-[#718096] mt-1">
-              {isBn
-                ? 'লিডারবোর্ডে অংশ নিতে ও ক্লাউডে শুধু নাম ও XP রাখতে লগইন করুন।'
-                : 'Sign in to join the leaderboard and store only your name and XP.'}
-            </p>
+                    ? 'লগইন করুন'
+                    : 'Sign In'
+                  : mode === 'signup'
+                    ? isBn
+                      ? 'নতুন অ্যাকাউন্ট তৈরি করুন'
+                      : 'Create Account'
+                    : isBn
+                      ? 'পাসওয়ার্ড রিসেট'
+                      : 'Reset Password'}
+              </h2>
+              <p className="text-xs text-[#718096] mt-1">
+                {isBn
+                  ? 'লিডারবোর্ডে অংশ নিতে ও ক্লাউডে শুধু নাম ও XP রাখতে লগইন করুন।'
+                  : 'Sign in to join the leaderboard and store only your name and XP.'}
+              </p>
+            </div>
           </div>
           <button
             type="button"

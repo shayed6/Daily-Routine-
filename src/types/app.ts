@@ -7,6 +7,7 @@ export type SubView =
   | 'expenses'
   | 'exercise'
   | 'growth'
+  | 'water'
   | 'leaderboard'
   | 'admin'
   | 'notifications'
@@ -106,6 +107,35 @@ export interface WorkoutEntry {
   time: string;
 }
 
+export interface WaterReminder {
+  id: string;
+  time: string; // HH:mm
+  enabled: boolean;
+}
+
+export interface WaterLogEntry {
+  id: string;
+  amountMl: number;
+  time: string; // HH:mm
+  timestamp: number; // ms epoch
+}
+
+export interface WaterState {
+  todayDate: string; // YYYY-MM-DD (local date for midnight reset)
+  goalMl: number; // default 2000
+  glassSizeMl: number; // default 250
+  wakeTime: string; // HH:mm default 07:00
+  sleepTime: string; // HH:mm default 23:00
+  intervalMinutes: number; // default 120
+  reminders: WaterReminder[];
+  logs: WaterLogEntry[];
+  history: Record<string, number>; // YYYY-MM-DD -> total ml consumed
+  awardedDates: string[]; // dates when 0.25 XP goal reward was awarded
+  notificationsEnabled: boolean;
+  alertedReminderKeys: string[]; // `${date}_${time}` already notified today
+  dismissedMissedKeys: string[]; // `${date}_${time}` dismissed from in-app alert banner
+}
+
 export interface DailyRewardTracker {
   date: string; // YYYY-MM-DD
   checkInSlots: CheckInSlotId[]; // max 4/day (0.5 XP each)
@@ -201,6 +231,7 @@ export interface AppState {
   notifications: NotificationItem[];
   customCategories: CustomCategory[];
   selectedFocusTaskId: string | null;
+  water?: WaterState;
 }
 
 export interface CustomCategory {
@@ -235,6 +266,9 @@ export const EXERCISE_XP_REWARD = 50; // 0.5 XP
 export const EXERCISE_DAILY_CAP = 1;
 export const CHALLENGE_XP_REWARD = 50; // 0.5 XP
 export const CHALLENGE_DAILY_CAP = 1;
+export const WATER_GOAL_ACTION_KEY = 'water_goal';
+export const DEFAULT_WATER_GOAL_ML = 2000;
+export const DEFAULT_WATER_GLASS_ML = 250;
 
 export function formatUnits(hundredths: number): string {
   const safe = Math.round(Number.isFinite(hundredths) ? hundredths : 0);
@@ -257,3 +291,13 @@ export const ASSETS = {
   heroCottage: '/src/assets/images/hero_garden_cottage_1798786299417.jpg',
   companionCat: '/src/assets/images/cute_companion_cat_1798786299798.jpg',
 } as const;
+
+export const COMPANION_PETS = [
+  { id: 'cat', src: '/src/assets/images/cute_companion_cat_1798786299798.jpg', name: { bn: 'বিড়াল', en: 'Cat' } },
+  { id: 'rabbit', src: '/src/assets/images/companion_rabbit_1798810904925.jpg', name: { bn: 'খরগোশ', en: 'Rabbit' } },
+  { id: 'dog', src: '/src/assets/images/companion_dog_1798810905477.jpg', name: { bn: 'কুকুর', en: 'Dog' } },
+  { id: 'cow', src: '/src/assets/images/companion_cow_1798810905923.jpg', name: { bn: 'গরু', en: 'Cow' } },
+  { id: 'goat', src: '/src/assets/images/companion_goat_1798810906797.jpg', name: { bn: 'ছাগল', en: 'Goat' } },
+  { id: 'turtle', src: '/src/assets/images/companion_turtle_1798810907100.jpg', name: { bn: 'কচ্ছপ', en: 'Turtle' } },
+  { id: 'fish', src: '/src/assets/images/companion_fish_1798810908419.jpg', name: { bn: 'মাছ', en: 'Fish' } },
+] as const;

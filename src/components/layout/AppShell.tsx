@@ -4,11 +4,11 @@ import {
   Bell,
   CalendarDays,
   ChevronLeft,
+  Droplets,
   Home,
   Languages,
   Settings,
   ShieldCheck,
-  Sprout,
   TrendingUp,
   Trophy,
   User,
@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { UI_COPY, tx } from '../../data/translations';
 import { Language, MainTab, SubView } from '../../types/app';
+import { MyDayBrandMark } from '../brand/MyDayLogo';
 
 interface AppShellProps {
   activeTab: MainTab;
@@ -43,6 +44,7 @@ const NAV_TABS: { id: MainTab; icon: React.ComponentType<{ className?: string; s
 
 const MODULE_LINKS: { id: Exclude<SubView, null | 'privacy' | 'admin'>; icon: React.ComponentType<{ className?: string; strokeWidth?: number }> }[] = [
   { id: 'leaderboard', icon: Trophy },
+  { id: 'water', icon: Droplets },
   { id: 'expenses', icon: Wallet },
   { id: 'exercise', icon: Activity },
   { id: 'growth', icon: TrendingUp },
@@ -73,13 +75,17 @@ export function AppShell({
       {/* Desktop Navigation Rail */}
       <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 lg:left-0 bg-white border-r border-[#E6EDF5] z-30">
         {/* Brand */}
-        <div className="px-6 h-16 flex items-center gap-3 border-b border-[#E6EDF5]">
-          <div className="w-9 h-9 rounded-xl hero-navy-surface flex items-center justify-center shrink-0">
-            <Sprout className="w-5 h-5 text-white" strokeWidth={2} />
+        <div className="px-5 h-16 flex items-center gap-2.5 border-b border-[#E6EDF5]">
+          <MyDayBrandMark size={36} className="shrink-0" />
+          <div className="min-w-0 leading-tight">
+            <div className="text-[17px] font-extrabold tracking-tight whitespace-nowrap">
+              <span className="text-[#123B70]">My</span>{' '}
+              <span className="text-[#18A66A]">Day</span>
+            </div>
+            <div className="text-[10px] font-semibold tracking-wide text-[#718096] whitespace-nowrap">
+              Plan • Track • Grow
+            </div>
           </div>
-          <span className="text-[17px] font-bold tracking-tight text-[#123B70] whitespace-nowrap">
-            {tx(UI_COPY.appName, lang)}
-          </span>
         </div>
 
         {/* Primary 4 Tabs */}
@@ -236,8 +242,8 @@ export function AppShell({
                   <ChevronLeft className="w-5 h-5" strokeWidth={2.2} />
                 </button>
               ) : (
-                <div className="lg:hidden w-8 h-8 rounded-lg hero-navy-surface flex items-center justify-center shrink-0">
-                  <Sprout className="w-4 h-4 text-white" strokeWidth={2.1} />
+                <div className="lg:hidden flex items-center justify-center shrink-0">
+                  <MyDayBrandMark size={30} />
                 </div>
               )}
               <h1 className="text-[17px] font-bold tracking-tight text-[#172B4D] truncate">

@@ -3,6 +3,8 @@ import {
   ASSETS,
   CHALLENGE_XP_REWARD,
   CHECKIN_XP_REWARD,
+  DEFAULT_WATER_GLASS_ML,
+  DEFAULT_WATER_GOAL_ML,
   LEVEL_XP_STEP_HUNDREDTHS,
   WALLET_UNIT_VERSION,
 } from '../types/app';
@@ -251,5 +253,20 @@ export function createInitialState(language: 'bn' | 'en' = 'bn'): AppState {
     journalNotes: [],
     notifications: [],
     selectedFocusTaskId: null,
+    water: {
+      todayDate: today,
+      goalMl: DEFAULT_WATER_GOAL_ML,
+      glassSizeMl: DEFAULT_WATER_GLASS_ML,
+      wakeTime: '07:00',
+      sleepTime: '23:00',
+      intervalMinutes: 120,
+      reminders: [],
+      logs: [],
+      history: {},
+      awardedDates: [],
+      notificationsEnabled: false,
+      alertedReminderKeys: [],
+      dismissedMissedKeys: [],
+    },
   };
 }

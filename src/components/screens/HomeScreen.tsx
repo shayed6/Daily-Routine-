@@ -6,6 +6,7 @@ import {
   Check,
   ChevronRight,
   CloudSun,
+  Droplets,
   Flame,
   Footprints,
   Languages,
@@ -13,6 +14,7 @@ import {
   Leaf,
   Lock,
   MoonStar,
+  Plus,
   Settings,
   Sprout,
   Star,
@@ -42,6 +44,7 @@ import {
 import {
   ASSETS,
   AppState,
+  COMPANION_PETS,
   CheckInSlotId,
   LEVEL_XP_STEP,
   MainTab,
@@ -52,6 +55,7 @@ import {
 import { ProgressRing } from '../ui/ProgressRing';
 import { SafeImage } from '../ui/SafeImage';
 import { buildLastNDaysSeries, computeTodayCompletionPct } from '../../utils/stats';
+import { getTodayWaterMl } from '../../utils/water';
 
 interface HomeScreenProps {
   state: AppState;
@@ -60,6 +64,7 @@ interface HomeScreenProps {
   onToggleLanguage: () => void;
   onToggleCheckIn: (slotId: CheckInSlotId) => void;
   onTogglePlannerItem: (id: string) => void;
+  onAddWater: (amountMl: number) => void;
   onNavigateTab: (tab: MainTab) => void;
   onOpenSubView: (view: SubView) => void;
 }
@@ -92,6 +97,7 @@ export function HomeScreen({
   onToggleLanguage,
   onToggleCheckIn,
   onTogglePlannerItem,
+  onAddWater,
   onNavigateTab,
   onOpenSubView,
 }: HomeScreenProps) {
@@ -120,6 +126,56 @@ export function HomeScreen({
     return () => window.clearInterval(id);
   }, []);
 
+  // Rotating cute companion pet (cat, rabbit, dog, cow, goat, turtle, fish)
+  const [petIndex, setPetIndex] = useState(() => {
+    try {
+      const saved = Number(localStorage.getItem('myday_last_pet_idx'));
+      const next = Number.isFinite(saved) ? (saved + 1) % COMPANION_PETS.length : Math.floor(Math.random() * COMPANION_PETS.length);
+      localStorage.setItem('myday_last_pet_idx', String(next));
+      return next;
+    } catch {
+      return Math.floor(Math.random() * COMPANION_PETS.length);
+    }
+  });
+  const [petVisible, setPetVisible] = useState(true);
+
+  const cyclePet = () => {
+    setPetVisible(false);
+    window.setTimeout(() => {
+      setPetIndex((prev) => {
+        const next = (prev + 1) % COMPANION_PETS.length;
+        try {
+          localStorage.setItem('myday_last_pet_idx', String(next));
+        } catch {
+          // Ignore storage errors
+        }
+        return next;
+      });
+      setPetVisible(true);
+    }, 200);
+  };
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setPetVisible(false);
+      window.setTimeout(() => {
+        setPetIndex((prev) => {
+          const next = (prev + 1) % COMPANION_PETS.length;
+          try {
+            localStorage.setItem('myday_last_pet_idx', String(next));
+          } catch {
+            // Ignore storage errors
+          }
+          return next;
+        });
+        setPetVisible(true);
+      }, 220);
+    }, 8000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const currentPet = COMPANION_PETS[petIndex] ?? COMPANION_PETS[0];
+
   const hour = now.getHours();
   const greeting =
     hour < 11
@@ -142,6 +198,11 @@ export function HomeScreen({
   const todayMinutes = state.workouts
     .filter((w) => w.date === todayISO)
     .reduce((acc, w) => acc + w.durationMinutes, 0);
+
+  const waterTodayMl = state.water ? getTodayWaterMl(state.water) : 0;
+  const waterGoalMl = state.water?.goalMl ?? 2000;
+  const waterGlassMl = state.water?.glassSizeMl ?? 250;
+  const waterPct = Math.min(100, Math.round((waterTodayMl / Math.max(1, waterGoalMl)) * 100));
 
   const nextTask = pendingToday[0] ?? null;
 
@@ -191,10 +252,8 @@ export function HomeScreen({
             <h2 className="text-[28px] sm:text-3xl font-extrabold tracking-tight text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.28)] leading-tight">
               {tx(UI_COPY.appName, lang)}
             </h2>
-            <p className="text-[12px] sm:text-[13px] font-medium text-white/95 drop-shadow-[0_1px_4px_rgba(0,0,0,0.38)] mt-0.5">
-              {lang === 'bn'
-                ? 'জীবনকে গুছিয়ে নিন · প্রতিদিন একটু একটু করে বড় হোন'
-                : 'Track Your Life · Grow Every Day · Be a Better You'}
+            <p className="text-[12px] sm:text-[13px] font-semibold text-white/95 drop-shadow-[0_1px_4px_rgba(0,0,0,0.38)] mt-0.5 tracking-wide">
+              Plan • Track • Grow
             </p>
           </div>
 
@@ -254,8 +313,22 @@ export function HomeScreen({
             </div>
           </button>
 
-          {/* Right: Greeting + Date + Sleeping Companion Cat */}
-          <div className="col-span-7 sm:col-span-7 relative bg-[#FFFDF5]/95 backdrop-blur-md rounded-[22px] pl-3.5 pr-16 sm:pr-24 py-2.5 sm:py-3.5 shadow-[0_6px_20px_rgba(18,59,112,0.12)] border border-white flex flex-col justify-center overflow-hidden min-w-0">
+          {/* Right: Greeting + Date + Rotating Cute Companion Pet */}
+          <button
+            type="button"
+            onClick={cyclePet}
+            title={
+              lang === 'bn'
+                ? `${currentPet.name.bn} — অন্য প্রাণী দেখতে ট্যাপ করুন`
+                : `${currentPet.name.en} — tap to meet the next pet`
+            }
+            aria-label={
+              lang === 'bn'
+                ? `${currentPet.name.bn}, অন্য পোষা প্রাণী দেখতে ট্যাপ করুন`
+                : `${currentPet.name.en}, tap to switch companion pet`
+            }
+            className="col-span-7 sm:col-span-7 relative bg-[#FFFDF5]/95 backdrop-blur-md rounded-[22px] pl-3.5 pr-16 sm:pr-24 py-2.5 sm:py-3.5 shadow-[0_6px_20px_rgba(18,59,112,0.12)] border border-white flex flex-col justify-center overflow-hidden min-w-0 text-left cursor-pointer hover:bg-[#FFFDF5] transition-colors"
+          >
             <div className="text-[13px] sm:text-[15px] font-bold text-[#172B4D] truncate">
               {tx(greeting, lang)}
             </div>
@@ -270,11 +343,13 @@ export function HomeScreen({
                   : `${pendingToday.length} left`}
             </div>
             <SafeImage
-              src={ASSETS.companionCat}
-              alt=""
-              className="absolute -right-1 bottom-0 w-[68px] h-[68px] sm:w-[82px] sm:h-[82px] object-contain mix-blend-multiply pointer-events-none select-none"
+              src={currentPet.src}
+              alt={currentPet.name[lang]}
+              className={`absolute -right-1 bottom-0 w-[68px] h-[68px] sm:w-[82px] sm:h-[82px] object-contain mix-blend-multiply pointer-events-none select-none transition-all duration-300 ease-out ${
+                petVisible ? 'opacity-100 scale-100' : 'opacity-0 scale-90'
+              }`}
             />
-          </div>
+          </button>
         </div>
       </section>
 
@@ -541,6 +616,46 @@ export function HomeScreen({
                 </button>
               );
             })}
+          </div>
+
+          {/* Water Intake quick card */}
+          <div className="mt-3 surface-card rounded-2xl p-3.5 sm:p-4 flex items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={() => onOpenSubView('water')}
+              className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer"
+            >
+              <div className="w-10 h-10 rounded-2xl bg-[#E0F2FE] text-[#0284C7] flex items-center justify-center shrink-0">
+                <Droplets className="w-5 h-5" strokeWidth={2.2} />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[13px] sm:text-sm font-bold text-[#172B4D] truncate">
+                    {tx(UI_COPY.modules.water, lang)}
+                  </span>
+                  <span className="text-[11px] font-bold text-[#2468C9] tabular-nums shrink-0">
+                    {waterTodayMl}/{waterGoalMl} ml ({waterPct}%)
+                  </span>
+                </div>
+                <div className="mt-1.5 h-2 rounded-full bg-[#E6F0FA] overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-[width] duration-300 ${
+                      waterTodayMl >= waterGoalMl ? 'bg-[#18A66A]' : 'bg-[#2468C9]'
+                    }`}
+                    style={{ width: `${waterPct}%` }}
+                  />
+                </div>
+              </div>
+            </button>
+            <button
+              type="button"
+              onClick={() => onAddWater(waterGlassMl)}
+              aria-label={lang === 'bn' ? '+১ গ্লাস পানি যোগ করুন' : 'Add 1 glass of water'}
+              className="min-h-[38px] px-3 rounded-xl bg-[#2468C9] hover:bg-[#1D55A8] text-white text-xs font-bold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" strokeWidth={2.5} />
+              <span>{lang === 'bn' ? '১ গ্লাস' : '1 glass'}</span>
+            </button>
           </div>
         </section>
 

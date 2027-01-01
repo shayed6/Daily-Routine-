@@ -7,6 +7,7 @@ import {
   BookOpen,
   Check,
   ChevronRight,
+  Droplets,
   Flame,
   Heart,
   Loader2,
@@ -790,6 +791,7 @@ export function ProfileScreen({
                 ? [{ view: 'admin' as SubView, icon: ShieldCheck, title: UI_COPY.modules.admin }]
                 : []),
               { view: 'leaderboard' as SubView, icon: Trophy, title: UI_COPY.modules.leaderboard },
+              { view: 'water' as SubView, icon: Droplets, title: UI_COPY.modules.water },
               { view: 'expenses' as SubView, icon: Wallet, title: UI_COPY.modules.expenses },
               { view: 'exercise' as SubView, icon: Activity, title: UI_COPY.modules.exercise },
               { view: 'growth' as SubView, icon: TrendingUp, title: UI_COPY.modules.growth },

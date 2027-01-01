@@ -103,3 +103,76 @@
 .animate-toast-in {
   animation: toastFadeIn 200ms cubic-bezier(0.16, 1, 0.3, 1);
 }
+
+/* My Day Splash Screen lightweight animations */
+@keyframes splashBgSettle {
+  from {
+    transform: scale(1.06);
+  }
+  to {
+    transform: scale(1);
+  }
+}
+
+.animate-splash-bg {
+  animation: splashBgSettle 2.4s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes splashLogoIn {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-splash-logo {
+  animation: splashLogoIn 700ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes splashTextUp {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-splash-text {
+  animation: splashTextUp 680ms cubic-bezier(0.16, 1, 0.3, 1) 180ms both;
+}
+
+.animate-splash-loader {
+  animation: splashTextUp 600ms cubic-bezier(0.16, 1, 0.3, 1) 340ms both;
+}
+
+@keyframes leafSway {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  50% {
+    transform: rotate(4.5deg);
+  }
+}
+
+.animate-leaf-sway {
+  animation: leafSway 2.8s ease-in-out infinite;
+}
+
+@keyframes splashSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.animate-splash-spin {
+  animation: splashSpin 900ms linear infinite;
+}
+

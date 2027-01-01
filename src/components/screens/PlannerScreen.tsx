@@ -233,16 +233,16 @@ export function PlannerScreen({
     if (exportCandidates.length === 0) return;
     const calName =
       exportScope === 'routines'
-        ? 'Daily Routine - Routines'
+        ? 'My Day - Routines'
         : exportScope === 'selectedDate'
-          ? `Daily Routine - ${selectedDate}`
-          : 'Daily Routine Planner';
+          ? `My Day - ${selectedDate}`
+          : 'My Day Planner';
     const filename =
       exportScope === 'routines'
-        ? `daily-routine-routines-${todayISO}.ics`
+        ? `my-day-routines-${todayISO}.ics`
         : exportScope === 'selectedDate'
-          ? `daily-routine-${selectedDate}.ics`
-          : `daily-routine-planner-${todayISO}.ics`;
+          ? `my-day-${selectedDate}.ics`
+          : `my-day-planner-${todayISO}.ics`;
 
     const icsContent = buildPlannerIcs(exportCandidates, calName);
     downloadIcsFile(icsContent, filename);

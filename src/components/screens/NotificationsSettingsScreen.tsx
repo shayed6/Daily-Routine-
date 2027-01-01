@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { MyDayBrandMark, MyDayLauncherIcon } from '../brand/MyDayLogo';
 import {
   Bell,
   CheckCheck,
@@ -118,6 +119,7 @@ interface SettingsScreenProps {
   onDeleteCustomCategory: (id: string) => void;
   onResetAllData: () => void;
   onOpenPrivacy: () => void;
+  onPreviewSplash?: () => void;
 }
 
 export function SettingsScreen({
@@ -129,6 +131,7 @@ export function SettingsScreen({
   onDeleteCustomCategory,
   onResetAllData,
   onOpenPrivacy,
+  onPreviewSplash,
 }: SettingsScreenProps) {
   const lang = state.settings.language;
   const [confirmReset, setConfirmReset] = useState(false);
@@ -165,6 +168,37 @@ export function SettingsScreen({
 
   return (
     <div className="space-y-5 max-w-3xl">
+      {/* My Day Official Brand Card */}
+      <section className="surface-card rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex items-center gap-3.5 min-w-0">
+          <MyDayLauncherIcon size={54} />
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <MyDayBrandMark size={20} />
+              <h3 className="text-base font-extrabold tracking-tight">
+                <span className="text-[#123B70]">My</span>{' '}
+                <span className="text-[#18A66A]">Day</span>
+              </h3>
+            </div>
+            <p className="text-xs font-semibold text-[#2468C9] mt-0.5">
+              Plan • Track • Grow
+            </p>
+            <p className="text-[11px] text-[#718096] italic mt-0.5 truncate">
+              A Better You, A Happier Life.
+            </p>
+          </div>
+        </div>
+        {onPreviewSplash && (
+          <button
+            type="button"
+            onClick={onPreviewSplash}
+            className="min-h-[40px] px-4 rounded-xl bg-[#EAF1FA] hover:bg-[#DCE8F7] text-[#123B70] text-xs font-bold transition-colors cursor-pointer shrink-0"
+          >
+            {lang === 'bn' ? 'স্প্ল্যাশ স্ক্রিন দেখুন' : 'Preview Splash Screen'}
+          </button>
+        )}
+      </section>
+
       {/* Language */}
       <section className="surface-card rounded-2xl p-5">
         <div className="flex items-center justify-between gap-4">

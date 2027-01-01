@@ -39,7 +39,12 @@ export function formatSlotOpenTime(slot: CheckInSlot): string {
 }
 
 export const UI_COPY = {
-  appName: { bn: 'ডেইলি রুটিন', en: 'Daily Routine' },
+  appName: { bn: 'My Day', en: 'My Day' },
+  tagline: { bn: 'Plan • Track • Grow', en: 'Plan • Track • Grow' },
+  motto: {
+    bn: 'A Better You, A Happier Life.',
+    en: 'A Better You, A Happier Life.',
+  },
   tabs: {
     home: { bn: 'হোম', en: 'Home' },
     planner: { bn: 'প্ল্যানার', en: 'Planner' },
@@ -50,6 +55,7 @@ export const UI_COPY = {
     expenses: { bn: 'খরচ ট্র্যাকার', en: 'Expenses' },
     exercise: { bn: 'ব্যায়াম', en: 'Exercise' },
     growth: { bn: 'গ্রোথ সেন্টার', en: 'Growth Center' },
+    water: { bn: 'পানি গ্রহণ', en: 'Water Intake' },
     leaderboard: { bn: 'লিডারবোর্ড', en: 'Leaderboard' },
     admin: { bn: 'এডমিন প্যানেল', en: 'Admin Panel' },
     notifications: { bn: 'বিজ্ঞপ্তি', en: 'Notifications' },
